@@ -141,9 +141,57 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 		if (lastTheme != theme) {
 			lastTheme = theme;
 			createViews();
+		} else {
+			applyRootBackground();
+		}
+	}
+
+	private int lastPrimaryColor = 0;
+	private int lastSecondaryColor = 0;
+
+	public void applyRootBackground() {
+		if (mView == null)
+			return;
+		int primaryColor = ThemeBackgroundHelper.getPrimaryTextColor(mActivity);
+		int secondaryColor = ThemeBackgroundHelper.getSecondaryTextColor(mActivity);
+		if (primaryColor == 0 && secondaryColor == 0 && (lastPrimaryColor != 0 || lastSecondaryColor != 0)) {
+			lastPrimaryColor = 0;
+			lastSecondaryColor = 0;
+			createViews();
+			return;
+		}
+		Drawable customBg = ThemeBackgroundHelper.getCustomBackgroundDrawable(mActivity);
+		if (customBg != null) {
+			mView.setBackgroundDrawable(customBg);
+		} else {
+			mView.setBackgroundDrawable(null);
+		}
+		lastPrimaryColor = primaryColor;
+		lastSecondaryColor = secondaryColor;
+		if (primaryColor != 0 || secondaryColor != 0) {
+			ThemeBackgroundHelper.applyAdaptiveTextColor(mView, primaryColor, secondaryColor);
+		}
+		InterfaceTheme curTheme = mActivity.getCurrentTheme();
+		int iconColor = primaryColor != 0 ? primaryColor
+				: ((curTheme == InterfaceTheme.DARK || curTheme == InterfaceTheme.BLACK || curTheme == InterfaceTheme.GRAY1)
+					? 0xFFFFFFFF : 0xFF1A1A1A);
+		ImageButton btnTheme = mView.findViewById(R.id.btn_theme);
+		if (btnTheme != null) {
+			btnTheme.setColorFilter(iconColor, android.graphics.PorterDuff.Mode.SRC_IN);
+		}
+		ImageButton btnMenu = mView.findViewById(R.id.btn_menu);
+		if (btnMenu != null) {
+			if (primaryColor != 0) {
+				btnMenu.setColorFilter(primaryColor, android.graphics.PorterDuff.Mode.SRC_IN);
+			} else {
+				btnMenu.clearColorFilter();
+			}
 		}
 	}
 	
+	private final FileInfoChangeListener mFoldersListener = (object, onlyProperties) ->
+			BackgroundThread.instance().postGUI(this::refreshFileSystemFolders);
+
 	@Override
 	protected void onAttachedToWindow() {
 		super.onAttachedToWindow();
@@ -151,11 +199,21 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 			this.mCoverpageManager.addCoverpageReadyListener(this);
 	}
 
+	@Override
+	protected void onDetachedFromWindow() {
+		if (this.mCoverpageManager != null)
+			this.mCoverpageManager.removeCoverpageReadyListener(this);
+		if (!Services.isStopped() && Services.getFileSystemFolders() != null)
+			Services.getFileSystemFolders().removeListener(mFoldersListener);
+		super.onDetachedFromWindow();
+	}
+
 	public void onClose() {
 		if (this.mCoverpageManager != null)
 			this.mCoverpageManager.removeCoverpageReadyListener(this);
+		if (!Services.isStopped() && Services.getFileSystemFolders() != null)
+			Services.getFileSystemFolders().removeListener(mFoldersListener);
 		coverpageListener = null;
-		super.onDetachedFromWindow();
 	}
 
 	private void setBookInfoItem(ViewGroup baseView, int viewId, String value) {
@@ -176,7 +234,9 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 		ImageView cover = (ImageView)mView.findViewById(R.id.book_cover);
 		if (currentBook != null) {
 			FileInfo item = currentBook.getFileInfo();
-			cover.setImageDrawable(mCoverpageManager.getCoverpageDrawableFor(mActivity.getDB(), item, coverWidth, coverHeight));
+			if (mCoverpageManager != null) {
+				cover.setImageDrawable(mCoverpageManager.getCoverpageDrawableFor(mActivity.getDB(), item, coverWidth, coverHeight));
+			}
 			cover.setMinimumHeight(coverHeight);
 			cover.setMinimumWidth(coverWidth);
 			cover.setMaxHeight(coverHeight);
@@ -202,11 +262,14 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 			setBookInfoItem(mView, R.id.lbl_book_author, "");
 			setBookInfoItem(mView, R.id.lbl_book_title, "No last book"); // TODO: i18n
 			setBookInfoItem(mView, R.id.lbl_book_series, "");
+			setBookInfoItem(mView, R.id.lbl_book_info, "");
 		}
 	}	
 	
 	private final static int MAX_RECENT_BOOKS = 12;
 	private void updateRecentBooks(ArrayList<BookInfo> books) {
+		if (books == null)
+			return;
 		ArrayList<FileInfo> files = new ArrayList<>();
 		for (int i = 1; i <= MAX_RECENT_BOOKS && i < books.size(); i++)
 			files.add(books.get(i).getFileInfo());
@@ -252,19 +315,17 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 			}
 			mRecentBooksScroll.addView(view);
 		}
+		if (lastPrimaryColor != 0 || lastSecondaryColor != 0)
+			ThemeBackgroundHelper.applyAdaptiveTextColor(mRecentBooksScroll, lastPrimaryColor, lastSecondaryColor);
 		mRecentBooksScroll.invalidate();
 	}
 
 	public void refreshRecentBooks() {
-		if (this.mCoverpageManager != null)
-			this.mCoverpageManager.addCoverpageReadyListener(this);
 		BackgroundThread.instance().postGUI(() -> mActivity.waitForCRDBService(() -> {
 			if (!Services.isStopped() && Services.getHistory() != null && mActivity.getDB() != null)
 				Services.getHistory().getOrLoadRecentBooks(mActivity.getDB(), bookList -> {
 					updateCurrentBook(bookList != null && bookList.size() > 0 ? bookList.get(0) : null);
 					updateRecentBooks(bookList);
-					if (this.mCoverpageManager != null)
-						this.mCoverpageManager.addCoverpageReadyListener(this);
 				});
 		}));
 	}
@@ -313,7 +374,7 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 			ImageView icon = view.findViewById(R.id.item_icon);
 			TextView label = view.findViewById(R.id.item_name);
 			if (item.isOPDSRoot()) {
-				icon.setImageResource(Utils.resolveResourceIdByAttr(mActivity, R.attr.cr3_browser_folder_opds_add_drawable, R.drawable.cr3_browser_folder_opds_add));
+				icon.setImageResource(R.drawable.ic_opds_add_modern);
 				label.setText("Add");
 				view.setOnClickListener(v -> mActivity.editOPDSCatalog(null));
 			} else if (item.isOnlineCatalogPluginDir()) {
@@ -364,6 +425,9 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 //						mActivity.showToast("TODO");
 				});
 			} else {
+				if (icon != null) {
+					icon.setImageResource(R.drawable.ic_opds_globe_modern);
+				}
 				if (label != null) {
 					label.setText(item.getFileNameToDisplay());
 					label.setMaxWidth(coverWidth * 3 / 2);
@@ -376,6 +440,8 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 			}
 			mOnlineCatalogsScroll.addView(view);
 		}
+		if (lastPrimaryColor != 0 || lastSecondaryColor != 0)
+			ThemeBackgroundHelper.applyAdaptiveTextColor(mOnlineCatalogsScroll, lastPrimaryColor, lastSecondaryColor);
 		mOnlineCatalogsScroll.invalidate();
 	}
 
@@ -410,6 +476,8 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
             mFilesystemScroll.addView(view);
             ++idx;
         }
+		if (lastPrimaryColor != 0 || lastSecondaryColor != 0)
+			ThemeBackgroundHelper.applyAdaptiveTextColor(mFilesystemScroll, lastPrimaryColor, lastSecondaryColor);
 		mFilesystemScroll.invalidate();
 	}
 
@@ -457,9 +525,15 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 			ImageView image = view.findViewById(R.id.item_icon);
 			TextView label = view.findViewById(R.id.item_name);
 			if (item.isSearchShortcut())
-				image.setImageResource(Utils.resolveResourceIdByAttr(mActivity, R.attr.cr3_browser_find_drawable, R.drawable.cr3_browser_find));
-			else if (item.isBooksByGenreRoot() || item.isBooksByAuthorRoot() || item.isBooksByTitleRoot() || item.isBooksBySeriesRoot())
-				image.setImageResource(Utils.resolveResourceIdByAttr(mActivity, R.attr.cr3_browser_folder_authors_drawable, R.drawable.cr3_browser_folder_authors));
+				image.setImageResource(R.drawable.ic_lib_search);
+			else if (item.isBooksByGenreRoot())
+				image.setImageResource(R.drawable.ic_lib_genres);
+			else if (item.isBooksByAuthorRoot())
+				image.setImageResource(R.drawable.ic_lib_authors);
+			else if (item.isBooksByTitleRoot())
+				image.setImageResource(R.drawable.ic_lib_titles);
+			else if (item.isBooksBySeriesRoot())
+				image.setImageResource(R.drawable.ic_lib_series);
 			if (label != null) {
 				label.setText(item.filename);
 				label.setMinWidth(coverWidth);
@@ -468,6 +542,8 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 			view.setOnClickListener(v -> mActivity.showDirectory(item));
 			mLibraryScroll.addView(view);
 		}
+		if (lastPrimaryColor != 0 || lastSecondaryColor != 0)
+			ThemeBackgroundHelper.applyAdaptiveTextColor(mLibraryScroll, lastPrimaryColor, lastSecondaryColor);
 		mLibraryScroll.invalidate();
 	}
 
@@ -534,6 +610,11 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 //			}
 //		});
 
+		View btnTheme = mView.findViewById(R.id.btn_theme);
+		if (btnTheme != null) {
+			btnTheme.setOnClickListener(v -> new RootThemeDialog(mActivity, this).show());
+		}
+
 		((ImageButton)mView.findViewById(R.id.btn_menu)).setOnClickListener(v -> showMenu());
 
 		mView.findViewById(R.id.current_book).setOnClickListener(v -> {
@@ -556,7 +637,12 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 				Services.getFileSystemFolders().loadFavoriteFolders(mActivity.getDB());
 		});
 
-        Services.getFileSystemFolders().addListener((object, onlyProperties) -> BackgroundThread.instance().postGUI(this::refreshFileSystemFolders));
+        if (Services.getFileSystemFolders() != null) {
+            Services.getFileSystemFolders().removeListener(mFoldersListener);
+            Services.getFileSystemFolders().addListener(mFoldersListener);
+        }
+
+		BackgroundThread.instance().postGUI(this::refreshFileSystemFolders);
 
 		BackgroundThread.instance().postGUI(this::refreshOnlineCatalogs);
 
@@ -567,6 +653,7 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 
 		removeAllViews();
 		addView(mView);
+		applyRootBackground();
 		//setFocusable(false);
 		//setFocusableInTouchMode(false);
 //		requestFocus();
@@ -618,8 +705,6 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 		log.d("CRRootView.onWindowFocusChanged(" + hasWindowFocus + ")");
 		super.onWindowFocusChanged(hasWindowFocus);
 		if (hasWindowFocus) {
-			if (this.mCoverpageManager != null)
-				this.mCoverpageManager.addCoverpageReadyListener(this);
 			postInvalidate();
 		}
 	}
@@ -654,7 +739,9 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 					child.postInvalidate();
 				}
 			}
-			mRecentBooksScroll.invalidate();
+			if (lastPrimaryColor != 0 || lastSecondaryColor != 0)
+			ThemeBackgroundHelper.applyAdaptiveTextColor(mRecentBooksScroll, lastPrimaryColor, lastSecondaryColor);
+		mRecentBooksScroll.invalidate();
 			mRecentBooksScroll.postInvalidate();
 		}
 		if (mView != null) {
@@ -689,6 +776,7 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 			ReaderAction.ABOUT,
 			ReaderAction.CURRENT_BOOK,
 			ReaderAction.RECENT_BOOKS,
+			ReaderAction.READING_CALENDAR,
 			ReaderAction.USER_MANUAL,
 			ReaderAction.OPTIONS,
 			ReaderAction.SAVE_LOGCAT,
@@ -703,6 +791,9 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 				return true;
 			} else if (item == ReaderAction.RECENT_BOOKS) {
 				mActivity.showRecentBooks();
+				return true;
+			} else if (item == ReaderAction.READING_CALENDAR) {
+				mActivity.showReadingCalendarDialog();
 				return true;
 			} else if (item == ReaderAction.CURRENT_BOOK) {
 				mActivity.showCurrentBook();

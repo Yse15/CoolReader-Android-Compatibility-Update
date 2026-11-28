@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="36dp"
+    android:height="36dp"
+    android:viewportWidth="36"
+    android:viewportHeight="36">
+    <!-- Globe fill -->
+    <path
+        android:fillColor="#7DD3FC"
+        android:strokeColor="#0284C7"
+        android:strokeWidth="2"
+        android:pathData="M18,5 a13,13 0 1,0 0,26 a13,13 0 1,0 0,-26" />
+    <!-- Vertical meridian -->
+    <path
+        android:strokeColor="#0284C7"
+        android:strokeWidth="1.6"
+        android:pathData="M18,5 L18,31 M18,5 C12,10 12,26 18,31 M18,5 C24,10 24,26 18,31" />
+    <!-- Horizontal parallels -->
+    <path
+        android:strokeColor="#0284C7"
+        android:strokeWidth="1.6"
+        android:pathData="M5.5,18 L30.5,18 M7.5,11.5 L28.5,11.5 M7.5,24.5 L28.5,24.5" />
+</vector>
+

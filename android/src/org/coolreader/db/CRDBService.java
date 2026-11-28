@@ -42,6 +42,7 @@ import org.coolreader.crengine.FileInfo;
 import org.coolreader.crengine.L;
 import org.coolreader.crengine.Logger;
 import org.coolreader.crengine.MountPathCorrector;
+import org.coolreader.crengine.ReadingStats;
 import org.coolreader.crengine.Scanner;
 import org.coolreader.crengine.Utils;
 
@@ -364,6 +365,45 @@ public class CRDBService extends BaseService {
     public interface BookSearchCallback {
     	void onBooksFound(ArrayList<FileInfo> fileList);
     }
+
+	public interface MonthlyReadingStatsCallback {
+		void onMonthlyStatsLoaded(ReadingStats.MonthlyStats stats);
+	}
+
+	public interface DayReadingDetailsCallback {
+		void onDayDetailsLoaded(ArrayList<ReadingStats.BookDayStats> details);
+	}
+
+	public void recordReadingActivity(final int dayYyyymmdd, final FileInfo fileInfo, final String fallbackTitle, final long deltaTimeMs, final int deltaPages) {
+		if (deltaTimeMs <= 0 && deltaPages <= 0)
+			return;
+		execTask(new Task("recordReadingActivity") {
+			@Override
+			public void work() {
+				mainDB.recordReadingActivity(dayYyyymmdd, fileInfo, fallbackTitle, deltaTimeMs, deltaPages);
+			}
+		});
+	}
+
+	public void loadMonthlyReadingStats(final int year, final int month, final MonthlyReadingStatsCallback callback, final Handler handler) {
+		execTask(new Task("loadMonthlyReadingStats") {
+			@Override
+			public void work() {
+				final ReadingStats.MonthlyStats stats = mainDB.loadMonthlyReadingStats(year, month);
+				sendTask(handler, () -> callback.onMonthlyStatsLoaded(stats));
+			}
+		});
+	}
+
+	public void loadDayReadingDetails(final int dayYyyymmdd, final DayReadingDetailsCallback callback, final Handler handler) {
+		execTask(new Task("loadDayReadingDetails") {
+			@Override
+			public void work() {
+				final ArrayList<ReadingStats.BookDayStats> details = mainDB.loadDayReadingDetails(dayYyyymmdd);
+				sendTask(handler, () -> callback.onDayDetailsLoaded(details));
+			}
+		});
+	}
 
 	public void loadGenresList(FileInfo parent, boolean showEmptyGenres, final ItemGroupsLoadingCallback callback, final Handler handler) {
 		final FileInfo p = new FileInfo(parent);
@@ -786,6 +826,18 @@ public class CRDBService extends BaseService {
 
     	public void reopenDatabase(final Runnable onComplete) {
         	getService().reopenDatabase(onComplete);
+		}
+
+		public void recordReadingActivity(final int dayYyyymmdd, final FileInfo fileInfo, final String fallbackTitle, final long deltaTimeMs, final int deltaPages) {
+			getService().recordReadingActivity(dayYyyymmdd, fileInfo, fallbackTitle, deltaTimeMs, deltaPages);
+		}
+
+		public void loadMonthlyReadingStats(final int year, final int month, final MonthlyReadingStatsCallback callback, final Handler handler) {
+			getService().loadMonthlyReadingStats(year, month, callback, handler);
+		}
+
+		public void loadDayReadingDetails(final int dayYyyymmdd, final DayReadingDetailsCallback callback, final Handler handler) {
+			getService().loadDayReadingDetails(dayYyyymmdd, callback, handler);
 		}
     }
 

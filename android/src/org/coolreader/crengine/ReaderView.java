@@ -480,6 +480,10 @@ public class ReaderView implements android.view.SurfaceHolder.Callback, Settings
 
 	private long statStartTime;
 	private long statTimeElapsed;
+	private long pendingDailyStatsTimeMs;
+	private int pendingDailyStatsPages;
+	private int lastTrackedPageNumber = -1;
+	private String lastTrackedBookPath;
 
 	public void startStats() {
 		if (statStartTime == 0) {
@@ -488,11 +492,54 @@ public class ReaderView implements android.view.SurfaceHolder.Callback, Settings
 		}
 	}
 
-	public void stopStats() {
+	public synchronized void stopStats() {
 		if (statStartTime > 0) {
-			statTimeElapsed += android.os.SystemClock.uptimeMillis() - statStartTime;
+			long delta = android.os.SystemClock.uptimeMillis() - statStartTime;
+			statTimeElapsed += delta;
+			if (delta > 0 && delta < 30 * 60 * 1000L) {
+				pendingDailyStatsTimeMs += delta;
+			}
 			statStartTime = 0;
 			log.d("stats: stopped reading");
+		}
+		flushDailyReadingStats(true);
+	}
+
+	private void captureActiveReadingTimeDelta() {
+		if (statStartTime > 0) {
+			long now = android.os.SystemClock.uptimeMillis();
+			long delta = now - statStartTime;
+			if (delta > 0) {
+				statTimeElapsed += delta;
+				if (delta < 30 * 60 * 1000L) {
+					pendingDailyStatsTimeMs += delta;
+				}
+				statStartTime = now;
+			}
+		}
+	}
+
+	public synchronized void flushDailyReadingStats(boolean force) {
+		captureActiveReadingTimeDelta();
+		if (!force && pendingDailyStatsTimeMs < 15000L && pendingDailyStatsPages < 3)
+			return;
+		if (pendingDailyStatsTimeMs <= 0 && pendingDailyStatsPages <= 0)
+			return;
+		if (mBookInfo == null || mBookInfo.getFileInfo() == null || Services.isStopped())
+			return;
+		final long timeToSave = pendingDailyStatsTimeMs;
+		final int pagesToSave = pendingDailyStatsPages;
+		pendingDailyStatsTimeMs = 0L;
+		pendingDailyStatsPages = 0;
+		final FileInfo fi = mBookInfo.getFileInfo();
+		final String title = fi.title != null && !fi.title.isEmpty()
+				? fi.title
+				: (fi.filename != null ? fi.filename : "");
+		final int today = ReadingStats.todayYyyymmdd();
+		try {
+			mActivity.getDB().recordReadingActivity(today, fi, title, timeToSave, pagesToSave);
+		} catch (Exception e) {
+			log.e("Failed to flush daily reading stats", e);
 		}
 	}
 
@@ -500,7 +547,7 @@ public class ReaderView implements android.view.SurfaceHolder.Callback, Settings
 		if (statStartTime > 0)
 			return statTimeElapsed + android.os.SystemClock.uptimeMillis() - statStartTime;
 		else
-			return statTimeElapsed++;
+			return statTimeElapsed;
 	}
 
 	public void setTimeElapsed(long timeElapsed) {
@@ -508,6 +555,7 @@ public class ReaderView implements android.view.SurfaceHolder.Callback, Settings
 	}
 
 	public void onAppPause() {
+		stopStats();
 		stopTracking();
 		if (currentAutoScrollAnimation != null)
 			stopAutoScroll();
@@ -1089,10 +1137,13 @@ public class ReaderView implements android.view.SurfaceHolder.Callback, Settings
 		}
 
 		private void updatePageFlipTracking(final int x, final int y) {
-			if (!mOpened)
+			if (!mOpened || mGesturePageFlipsPerFullSwipe <= 0)
 				return;
 			final int swipeDistance = mIsPageMode ? x - start_x : y - start_y;
-			final int distanceForFlip = surface.getWidth() / mGesturePageFlipsPerFullSwipe;
+			final int dimension = mIsPageMode ? surface.getWidth() : surface.getHeight();
+			final int distanceForFlip = dimension / mGesturePageFlipsPerFullSwipe;
+			if (distanceForFlip <= 0)
+				return;
 			int pagesToFlip = swipeDistance / distanceForFlip;
 			if (pagesToFlip == 0) {
 				return; // Nothing to do
@@ -2425,6 +2476,10 @@ public class ReaderView implements android.view.SurfaceHolder.Callback, Settings
 				if (isBookLoaded())
 					showBookInfo();
 				break;
+			case DCMD_READING_CALENDAR:
+				flushDailyReadingStats(true);
+				mActivity.showReadingCalendarDialog();
+				break;
 			case DCMD_USER_MANUAL:
 				showManual();
 				break;
@@ -2714,6 +2769,22 @@ public class ReaderView implements android.view.SurfaceHolder.Callback, Settings
 			return;
 		final Bookmark bmk = doc != null ? doc.getCurrentPageBookmark() : null;
 		final PositionProperties props = bmk != null ? doc.getPositionProps(bmk.getStartPos(), false) : null;
+		if (props != null) {
+			String bookPath = fileInfo.getPathName();
+			if (bookPath != null && !bookPath.equals(lastTrackedBookPath)) {
+				lastTrackedBookPath = bookPath;
+				lastTrackedPageNumber = props.pageNumber;
+			} else if (lastTrackedPageNumber >= 0 && props.pageNumber != lastTrackedPageNumber) {
+				int pageDelta = Math.abs(props.pageNumber - lastTrackedPageNumber);
+				if (pageDelta >= 1 && pageDelta <= 3) {
+					pendingDailyStatsPages += 1;
+				}
+				lastTrackedPageNumber = props.pageNumber;
+			} else {
+				lastTrackedPageNumber = props.pageNumber;
+			}
+			flushDailyReadingStats(false);
+		}
 		if (props != null) BackgroundThread.instance().postGUI(() -> {
 			mActivity.updateCurrentPositionStatus(fileInfo, bmk, props);
 
@@ -2938,7 +3009,7 @@ public class ReaderView implements android.view.SurfaceHolder.Callback, Settings
 		} else if (key.equals(PROP_APP_BOUNCE_TAP_INTERVAL)) {
 			mBounceTapInterval = Utils.parseInt(value, -1, 50, 250);
 		} else if (key.equals(PROP_APP_GESTURE_PAGE_FLIPPING)) {
-			mGesturePageFlipsPerFullSwipe = Integer.valueOf(value);
+			mGesturePageFlipsPerFullSwipe = Utils.parseInt(value, 1, 1, 10);
 		} else if (key.equals(PROP_PAGE_VIEW_MODE)) {
 			mIsPageMode = flg;
 		} else if (key.equals(PROP_APP_SECONDARY_TAP_ACTION_TYPE)) {
@@ -3648,7 +3719,7 @@ public class ReaderView implements android.view.SurfaceHolder.Callback, Settings
 				log.d("skipping drawPage request while scroll animation is in progress");
 				return;
 			}
-			log.e("DrawPageTask.work(" + internalDX + "," + internalDY + ")");
+			log.v("DrawPageTask.work(" + internalDX + "," + internalDY + ")");
 			bi = preparePageImage(0);
 			if (bi != null) {
 				bookView.draw(isPartially);
@@ -4406,17 +4477,23 @@ public class ReaderView implements android.view.SurfaceHolder.Callback, Settings
 			this.dir = offset < 0 ? -1 : 1;
 
 			PositionProperties currPos = doc.getPositionProps(null, false);
+			if (currPos == null) {
+				log.v("ScrollViewAnimation -- not started: currPos is null");
+				return;
+			}
 			this.posStart = currPos.y;
 			this.posEnd = posStart + offset;
 			this.pageHeight = currPos.pageHeight;
 			this.pageWidth = currPos.pageWidth;
 			this.progress = 0.0;
-			this.imgStart = preparePageImage(0).bitmap;
-			this.imgEnd = preparePageImage(offset).bitmap;
-			if (this.imgStart == null || this.imgEnd == null) {
+			BitmapInfo startInfo = preparePageImage(0);
+			BitmapInfo endInfo = preparePageImage(offset);
+			if (startInfo == null || endInfo == null || startInfo.bitmap == null || endInfo.bitmap == null) {
 				log.v("ScrollViewAnimation -- not started: image is null");
 				return;
 			}
+			this.imgStart = startInfo.bitmap;
+			this.imgEnd = endInfo.bitmap;
 			currentAnimation = this;
 		}
 
@@ -4436,7 +4513,7 @@ public class ReaderView implements android.view.SurfaceHolder.Callback, Settings
 			if (duration > 0 && pageFlipAnimationSpeedMs != 0) {
 				int steps = (int) (duration / getAvgAnimationDrawDuration()) + 2;
 				for (int i = 1; i < steps; i++) {
-					this.progress = i/steps;
+					this.progress = (double) i / steps;
 					if(accelerated){
 						double accelFactor = Math.pow(i, 2)/Math.pow(steps, 2);
 						this.progress += (1-progress) * accelFactor;
@@ -5849,6 +5926,7 @@ public class ReaderView implements android.view.SurfaceHolder.Callback, Settings
 				log.v("saving last immediately");
 				log.d("bookmark count 1 = " + mBookInfo.getBookmarkCount());
 				Services.getHistory().updateBookAccess(mBookInfo, getTimeElapsed());
+				flushDailyReadingStats(true);
 				log.d("bookmark count 2 = " + mBookInfo.getBookmarkCount());
 				mActivity.getDB().saveBookInfo(mBookInfo);
 				log.d("bookmark count 3 = " + mBookInfo.getBookmarkCount());

@@ -31,3 +31,6 @@ cr3gui/data/tessdata/
 /thirdparty_tmp
 /local_opds.properties
 /local_builds/
+*.jks
+*.keystore
+/keystore.properties

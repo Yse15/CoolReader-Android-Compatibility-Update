@@ -80,6 +80,7 @@ public interface Settings {
     public static final String PROP_STATUS_LOCATION         ="viewer.status.location";
     public static final String PROP_TOOLBAR_LOCATION        ="viewer.toolbar.location2";
     public static final String PROP_TOOLBAR_HIDE_IN_FULLSCREEN="viewer.toolbar.fullscreen.hide";
+    public static final String PROP_STATUSBAR_HIDE_IN_FULLSCREEN="viewer.statusbar.fullscreen.hide";
     public static final String PROP_TOOLBAR_APPEARANCE="viewer.toolbar.appearance";
     
     public static final String PROP_STATUS_LINE             ="window.status.line";
@@ -195,6 +196,7 @@ public interface Settings {
     public static final String PROP_APP_THEME = "app.ui.theme";
     public static final String PROP_APP_THEME_DAY  = "app.ui.theme.day";
     public static final String PROP_APP_THEME_NIGHT = "app.ui.theme.night";
+    public static final String PROP_APP_ROOT_BACKGROUND = "app.ui.root.background";
 
     public static final String PROP_APP_LOCALE = "app.locale.name";
     

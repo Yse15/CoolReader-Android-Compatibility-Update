@@ -446,16 +446,18 @@ public class BaseActivity extends Activity implements Settings {
 		preferredItemHeight = densityDpi / 3; //a.getDimensionPixelSize(5, 36);
 		//View contentView = getContentView();
 		if (contentView != null) {
-			if (bgRes != 0) {
-				//Drawable d = getResources().getDrawable(bgRes);
-				//log.v("Setting background resource " + d.getIntrinsicWidth() + "x" + d.getIntrinsicHeight());
-				//contentView.setBackgroundResource(null);
+			android.graphics.drawable.Drawable customBg = ThemeBackgroundHelper.getCustomBackgroundDrawable(this);
+			if (customBg != null) {
+				contentView.setBackgroundDrawable(customBg);
+			} else if (bgRes != 0) {
 				contentView.setBackgroundResource(bgRes);
-				//getWindow().setBackgroundDrawableResource(bgRes);//Drawable(d);
-				//getWindow().setBackgroundDrawable(d);
 			} else if (clBackground != 0) {
 				contentView.setBackgroundColor(clBackground);
-				//getWindow().setBackgroundDrawable(Utils.solidColorDrawable(clBackground));
+			}
+			int primaryColor = ThemeBackgroundHelper.getPrimaryTextColor(this);
+			int secondaryColor = ThemeBackgroundHelper.getSecondaryTextColor(this);
+			if (primaryColor != 0 || secondaryColor != 0) {
+				ThemeBackgroundHelper.applyAdaptiveTextColor(contentView, primaryColor, secondaryColor);
 			}
 		} else {
 //			if (bgRes != 0)
@@ -725,9 +727,29 @@ public class BaseActivity extends Activity implements Settings {
 		}
 	}
 
+	private void applyWindowInsetsVisibility(WindowInsetsController controller, boolean fullscreen, boolean hideStatusBar) {
+		if (controller == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
+			return;
+		if (fullscreen) {
+			if (hideStatusBar) {
+				controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+			} else {
+				controller.show(WindowInsets.Type.statusBars());
+				controller.hide(WindowInsets.Type.navigationBars());
+			}
+			controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+		} else {
+			controller.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+			controller.setSystemBarsAppearance(0,
+					WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+							| WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+		}
+	}
+
 	public void applyFullscreen(Window wnd) {
 		if (wnd == null)
 			return;
+		final boolean hideStatusBar = settings() == null || settings().getBool(PROP_STATUSBAR_HIDE_IN_FULLSCREEN, true);
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
 			try {
 				WindowManager.LayoutParams lp = wnd.getAttributes();
@@ -739,13 +761,14 @@ public class BaseActivity extends Activity implements Settings {
 				log.e("Error setting cutout mode", e);
 			}
 		}
-		if (Build.VERSION.SDK_INT >= 35 && !mFullscreen) {
+		if (Build.VERSION.SDK_INT >= 35 && (!mFullscreen || !hideStatusBar)) {
 			try {
 				wnd.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS
 						| WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
 				wnd.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
 				wnd.setStatusBarColor(android.graphics.Color.BLACK);
-				wnd.setNavigationBarColor(android.graphics.Color.BLACK);
+				if (!mFullscreen)
+					wnd.setNavigationBarColor(android.graphics.Color.BLACK);
 			} catch (Exception e) {
 				log.e("Error setting system bar colors", e);
 			}
@@ -753,23 +776,12 @@ public class BaseActivity extends Activity implements Settings {
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && wnd.peekDecorView() != null) {
 			try {
 				wnd.setDecorFitsSystemWindows(!mFullscreen);
-				WindowInsetsController insetsController = wnd.getInsetsController();
-				if (insetsController != null) {
-					if (mFullscreen) {
-						insetsController.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-						insetsController.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-					} else {
-						insetsController.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-						insetsController.setSystemBarsAppearance(0,
-								WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-										| WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
-					}
-				}
+				applyWindowInsetsVisibility(wnd.getInsetsController(), mFullscreen, hideStatusBar);
 			} catch (Exception e) {
 				log.e("Error setting WindowInsetsController", e);
 			}
 		}
-		if (mFullscreen) {
+		if (mFullscreen && hideStatusBar) {
 			wnd.setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
 					WindowManager.LayoutParams.FLAG_FULLSCREEN);
 		} else {
@@ -786,20 +798,28 @@ public class BaseActivity extends Activity implements Settings {
 		if (Build.VERSION.SDK_INT >= 35) {
 			View contentView = wnd.findViewById(android.R.id.content);
 			if (contentView != null) {
-				if (!mFullscreen) {
+				if (!mFullscreen || !hideStatusBar) {
 					View decorView = wnd.getDecorView();
 					if (decorView != null) {
 						decorView.setBackgroundColor(android.graphics.Color.BLACK);
 					}
-					contentView.setBackground(null);
-					applyWindowBackgroundToContentChild(wnd, contentView);
+					if (!mFullscreen) {
+						contentView.setBackground(null);
+						applyWindowBackgroundToContentChild(wnd, contentView);
+					}
 				}
 				contentView.setOnApplyWindowInsetsListener((v, insets) -> {
 					if (!mFullscreen) {
 						applyWindowBackgroundToContentChild(wnd, v);
 					}
 					if (mFullscreen) {
-						v.setPadding(0, 0, 0, 0);
+						if (hideStatusBar) {
+							v.setPadding(0, 0, 0, 0);
+						} else {
+							android.graphics.Insets sys = insets.getInsets(
+									WindowInsets.Type.statusBars() | WindowInsets.Type.displayCutout());
+							v.setPadding(0, sys.top, 0, 0);
+						}
 						return insets;
 					}
 					android.graphics.Insets sys = insets.getInsets(
@@ -819,15 +839,7 @@ public class BaseActivity extends Activity implements Settings {
 		if (decor != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
 			decor.post(() -> {
 				try {
-					WindowInsetsController controller = wnd.getInsetsController();
-					if (controller != null) {
-						if (mFullscreen) {
-							controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-							controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-						} else {
-							controller.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-						}
-					}
+					applyWindowInsetsVisibility(wnd.getInsetsController(), mFullscreen, hideStatusBar);
 				} catch (Exception e) {
 					// ignore
 				}
@@ -1472,6 +1484,10 @@ public class BaseActivity extends Activity implements Settings {
 			setScreenUpdateInterval(Utils.parseInt(value, 10), getContentView());
 		} else if (key.equals(PROP_APP_THEME)) {
 			setCurrentTheme(value);
+		} else if (key.equals(PROP_APP_ROOT_BACKGROUND)) {
+			updateBackground();
+		} else if (key.equals(PROP_STATUSBAR_HIDE_IN_FULLSCREEN)) {
+			applyFullscreen(getWindow());
 		} else if (key.equals(PROP_APP_SCREEN_ORIENTATION)) {
 			setScreenOrientation(Utils.parseInt(value, 0));
 		} else if (PROP_APP_SCREEN_BACKLIGHT.equals(key) && !DeviceInfo.EINK_SCREEN) {
@@ -2165,6 +2181,7 @@ public class BaseActivity extends Activity implements Settings {
 			//props.applyDefault(ReaderView.PROP_TOOLBAR_LOCATION, DeviceInfo.getSDKLevel() < DeviceInfo.HONEYCOMB ? Settings.VIEWER_TOOLBAR_NONE : Settings.VIEWER_TOOLBAR_SHORT_SIDE);
 			props.applyDefault(ReaderView.PROP_TOOLBAR_LOCATION, Settings.VIEWER_TOOLBAR_NONE);
 			props.applyDefault(ReaderView.PROP_TOOLBAR_HIDE_IN_FULLSCREEN, "1");
+			props.applyDefault(ReaderView.PROP_STATUSBAR_HIDE_IN_FULLSCREEN, "1");
 
 			/*
 			  Commented until the appearance of free implementation of the binding to the Google Drive (R)

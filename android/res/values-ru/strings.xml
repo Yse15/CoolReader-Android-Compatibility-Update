@@ -737,4 +737,24 @@
     <string name="scanning_font_files">Сканирование файлов шрифтов…</string>
     <string name="undetermined">Неопределенный</string>
     <string name="failed_to_save_memory_stream">Не удалось сохранить внешний поток в хранилище устройства!</string>
+    <string name="dlg_reading_calendar">Календарь чтения</string>
+    <string name="reading_calendar_summary">Время: %1$s  •  Стр.: %2$d  •  Дней: %3$d  •  Серия: %4$d дн.</string>
+    <string name="reading_calendar_no_data">Нет записей о чтении за этот день</string>
+    <string name="reading_calendar_unknown_book">Без названия</string>
+    <string name="reading_calendar_book_stats">%1$s  •  %2$d стр.</string>
+    <string name="reading_calendar_sec_short">с</string>
+    <string name="reading_calendar_min_short">м</string>
+    <string name="reading_calendar_hour_short">ч</string>
+    <string name="dlg_root_theme">Тема и фон</string>
+    <string name="root_theme_wood">Дерево</string>
+    <string name="root_theme_dark">Тёмная</string>
+    <string name="root_theme_white">Белая</string>
+    <string name="root_theme_amoled">AMOLED</string>
+    <string name="root_theme_horizon">Горизонт</string>
+    <string name="root_theme_sunset">Парусник</string>
+    <string name="root_theme_mountains">Горы</string>
+    <string name="root_theme_forest">Лес</string>
+    <string name="root_theme_village">Деревня</string>
+    <string name="root_theme_harvest">Урожай</string>
+    <string name="options_view_statusbar_hide_in_fullscreen">Прятать статус-бар в полноэкранном режиме</string>
 </resources>

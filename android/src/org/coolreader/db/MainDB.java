@@ -43,6 +43,7 @@ import org.coolreader.crengine.L;
 import org.coolreader.crengine.Logger;
 import org.coolreader.crengine.MountPathCorrector;
 import org.coolreader.crengine.OPDSConst;
+import org.coolreader.crengine.ReadingStats;
 import org.coolreader.crengine.Scanner;
 import org.coolreader.crengine.Services;
 import org.coolreader.crengine.Utils;
@@ -53,6 +54,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 
 public class MainDB extends BaseDB {
@@ -60,7 +62,7 @@ public class MainDB extends BaseDB {
 	public static final Logger vlog = L.create("mdb", Log.VERBOSE);
 	
 	private boolean pathCorrectionRequired = false;
-	public final int DB_VERSION = 36;
+	public final int DB_VERSION = 37;
 	@Override
 	protected boolean upgradeSchema() {
 		// When the database is just created, its version is 0.
@@ -337,6 +339,18 @@ public class MainDB extends BaseDB {
 				addOPDSCatalogs(new String[] {
 						"http://lib.ru/opds/", "Lib.ru",
 				});
+			}
+
+			if (currentVersion < 37) {
+				execSQL("CREATE TABLE IF NOT EXISTS reading_stats (" +
+						"day INTEGER NOT NULL, " +
+						"book_fk INTEGER NOT NULL, " +
+						"time_ms INTEGER NOT NULL DEFAULT 0, " +
+						"pages INTEGER NOT NULL DEFAULT 0, " +
+						"book_title VARCHAR DEFAULT '', " +
+						"PRIMARY KEY (day, book_fk)" +
+						")");
+				execSQL("CREATE INDEX IF NOT EXISTS reading_stats_day_index ON reading_stats (day)");
 			}
 
 			//==============================================================
@@ -2112,5 +2126,97 @@ public class MainDB extends BaseDB {
 			correctFilePaths();
 			pathCorrectionRequired = false;
 		}
+	}
+
+	public void recordReadingActivity(int dayYyyymmdd, FileInfo fileInfo, String fallbackTitle, long deltaTimeMs, int deltaPages) {
+		if (mDB == null || dayYyyymmdd <= 0)
+			return;
+		if (deltaTimeMs <= 0 && deltaPages <= 0)
+			return;
+		Long bookIdObj = getBookId(fileInfo);
+		long bookId = bookIdObj != null ? bookIdObj : 0L;
+		String title = fallbackTitle != null ? fallbackTitle : "";
+		if (title.isEmpty() && fileInfo != null) {
+			title = fileInfo.title != null && !fileInfo.title.isEmpty()
+					? fileInfo.title
+					: (fileInfo.filename != null ? fileInfo.filename : "");
+		}
+		long safeTime = Math.max(0L, deltaTimeMs);
+		int safePages = Math.max(0, deltaPages);
+		beginChanges();
+		try {
+			execSQLIgnoreErrors(
+					"INSERT OR IGNORE INTO reading_stats (day, book_fk, time_ms, pages, book_title) VALUES (" +
+							dayYyyymmdd + ", " + bookId + ", 0, 0, " + quoteSqlString(title) + ")");
+			execSQLIgnoreErrors(
+					"UPDATE reading_stats SET time_ms = time_ms + " + safeTime +
+							", pages = pages + " + safePages +
+							(title.isEmpty() ? "" : ", book_title = CASE WHEN book_title = '' THEN " + quoteSqlString(title) + " ELSE book_title END") +
+							" WHERE day=" + dayYyyymmdd + " AND book_fk=" + bookId);
+		} catch (Exception e) {
+			log.e("Failed to record reading activity", e);
+		}
+	}
+
+	public ReadingStats.MonthlyStats loadMonthlyReadingStats(int year, int month) {
+		int startDay = ReadingStats.monthStartYyyymmdd(year, month);
+		int endDay = ReadingStats.monthEndYyyymmdd(year, month);
+		List<ReadingStats.DayStats> monthRows = new ArrayList<>();
+		List<Integer> recentDays = new ArrayList<>();
+		if (mDB != null) {
+			beginReading();
+			String monthSql = "SELECT day, SUM(time_ms), SUM(pages), COUNT(*) FROM reading_stats " +
+					"WHERE day BETWEEN " + startDay + " AND " + endDay + " GROUP BY day ORDER BY day ASC";
+			try (Cursor rs = mDB.rawQuery(monthSql, null)) {
+				if (rs.moveToFirst()) {
+					do {
+						int day = rs.getInt(0);
+						long timeMs = rs.getLong(1);
+						int pages = rs.getInt(2);
+						int bookCount = rs.getInt(3);
+						monthRows.add(new ReadingStats.DayStats(day, timeMs, pages, bookCount));
+					} while (rs.moveToNext());
+				}
+			} catch (Exception e) {
+				log.e("Failed to load monthly reading stats", e);
+			}
+
+			String streakSql = "SELECT DISTINCT day FROM reading_stats WHERE (time_ms > 0 OR pages > 0) ORDER BY day DESC LIMIT 400";
+			try (Cursor rs = mDB.rawQuery(streakSql, null)) {
+				if (rs.moveToFirst()) {
+					do {
+						recentDays.add(rs.getInt(0));
+					} while (rs.moveToNext());
+				}
+			} catch (Exception e) {
+				log.e("Failed to load streak days", e);
+			}
+		}
+		return ReadingStats.buildMonthlyStats(year, month, monthRows, recentDays, ReadingStats.todayYyyymmdd());
+	}
+
+	public ArrayList<ReadingStats.BookDayStats> loadDayReadingDetails(int dayYyyymmdd) {
+		ArrayList<ReadingStats.BookDayStats> result = new ArrayList<>();
+		if (mDB == null || dayYyyymmdd <= 0)
+			return result;
+		beginReading();
+		String sql = "SELECT rs.book_fk, COALESCE(NULLIF(b.title, ''), NULLIF(rs.book_title, ''), b.filename, ''), rs.time_ms, rs.pages " +
+				"FROM reading_stats rs LEFT JOIN book b ON b.id = rs.book_fk " +
+				"WHERE rs.day = " + dayYyyymmdd + " AND (rs.time_ms > 0 OR rs.pages > 0) " +
+				"ORDER BY rs.time_ms DESC, rs.pages DESC";
+		try (Cursor rs = mDB.rawQuery(sql, null)) {
+			if (rs.moveToFirst()) {
+				do {
+					long bookId = rs.getLong(0);
+					String title = rs.getString(1);
+					long timeMs = rs.getLong(2);
+					int pages = rs.getInt(3);
+					result.add(new ReadingStats.BookDayStats(bookId, title, timeMs, pages));
+				} while (rs.moveToNext());
+			}
+		} catch (Exception e) {
+			log.e("Failed to load day reading details", e);
+		}
+		return result;
 	}
 }

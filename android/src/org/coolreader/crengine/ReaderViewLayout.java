@@ -53,8 +53,6 @@ public class ReaderViewLayout extends ViewGroup implements Settings {
 		}
 		
 		public void updateFullscreen(boolean fullscreen) {
-			if (this.fullscreen == fullscreen)
-				return;
 			this.fullscreen = fullscreen;
 			statusView.updateFullscreen(fullscreen);
 			toolbarView.setVisibility(isToolbarVisible() ? VISIBLE : GONE);
@@ -72,7 +70,7 @@ public class ReaderViewLayout extends ViewGroup implements Settings {
 		public void updateSettings(Properties settings) {
 			log.d("ReaderViewLayout.updateSettings()");
 			nightMode = settings.getBool(PROP_NIGHT_MODE, false);
-			statusBarLocation = settings.getInt(PROP_STATUS_LOCATION, VIEWER_STATUS_TOP);
+			statusBarLocation = settings.getInt(PROP_STATUS_LOCATION, VIEWER_STATUS_PAGE_HEADER);
 			toolbarLocation = settings.getInt(PROP_TOOLBAR_LOCATION, VIEWER_TOOLBAR_SHORT_SIDE);
 			hideToolbarInFullscren = settings.getBool(PROP_TOOLBAR_HIDE_IN_FULLSCREEN, true);
 			statusView.setVisibility(isStatusbarVisible() ? VISIBLE : GONE);
@@ -145,6 +143,7 @@ public class ReaderViewLayout extends ViewGroup implements Settings {
 				actionsList.add(ReaderAction.GDRIVE_SYNCFROM);
 			}
 			 */
+			actionsList.add(ReaderAction.READING_CALENDAR);
 			actionsList.add(ReaderAction.ABOUT);
 			actionsList.add(ReaderAction.EXIT);
 			this.toolbarView = new CRToolBar(context, actionsList, false);

@@ -130,6 +130,14 @@ public class BaseDialog extends Dialog {
 		contentsLayout.removeAllViews();
 		if (null != view)
 			contentsLayout.addView(view);
+		if (activity != null && layoutView != null) {
+			ThemeBackgroundHelper.applyBackground(activity, layoutView);
+			int primaryColor = ThemeBackgroundHelper.getPrimaryTextColor(activity);
+			int secondaryColor = ThemeBackgroundHelper.getSecondaryTextColor(activity);
+			if (primaryColor != 0 || secondaryColor != 0) {
+				ThemeBackgroundHelper.applyAdaptiveTextColor(layoutView, primaryColor, secondaryColor);
+			}
+		}
 	}
 	
 	protected void onPositiveButtonClick()

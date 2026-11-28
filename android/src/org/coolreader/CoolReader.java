@@ -63,6 +63,7 @@ import org.coolreader.crengine.AboutDialog;
 import org.coolreader.crengine.BackgroundThread;
 import org.coolreader.crengine.BaseActivity;
 import org.coolreader.crengine.BookInfo;
+import org.coolreader.crengine.ReadingCalendarDialog;
 import org.coolreader.crengine.BookInfoEditDialog;
 import org.coolreader.crengine.Bookmark;
 import org.coolreader.crengine.BookmarksDlg;
@@ -2024,6 +2025,14 @@ public class CoolReader extends BaseActivity {
 
 	public void showAboutDialog() {
 		AboutDialog dlg = new AboutDialog(this);
+		dlg.show();
+	}
+
+	public void showReadingCalendarDialog() {
+		if (mReaderView != null) {
+			mReaderView.flushDailyReadingStats(true);
+		}
+		ReadingCalendarDialog dlg = new ReadingCalendarDialog(this);
 		dlg.show();
 	}
 

@@ -1,0 +1,25 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="36dp"
+    android:height="36dp"
+    android:viewportWidth="36"
+    android:viewportHeight="36">
+    <!-- Handle -->
+    <path
+        android:strokeColor="#7C5C8A"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M22.5,22.5 L30,30" />
+    <!-- Lens fill -->
+    <path
+        android:fillColor="#7DD3FC"
+        android:strokeColor="#3B82F6"
+        android:strokeWidth="2.8"
+        android:pathData="M15,6 a9,9 0 1,0 0,18 a9,9 0 1,0 0,-18" />
+    <!-- Highlight -->
+    <path
+        android:strokeColor="#E0F2FE"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:pathData="M10.5,12 C11.2,9.8 13,8.8 15,8.8" />
+</vector>
+

@@ -44,13 +44,37 @@ android {
             res.srcDirs = ['../../android/res']
         }
     }
+    def keystorePropsFile = rootProject.file("../keystore.properties")
+    def keystoreProps = new Properties()
+    def hasReleaseKeystore = false
+    if (keystorePropsFile.exists()) {
+        keystorePropsFile.withInputStream { keystoreProps.load(it) }
+        def sf = keystoreProps.getProperty("storeFile", "")
+        def sp = keystoreProps.getProperty("storePassword", "")
+        def ka = keystoreProps.getProperty("keyAlias", "")
+        def kp = keystoreProps.getProperty("keyPassword", "")
+        hasReleaseKeystore = sf && file(sf).exists() &&
+                sp && sp != "CHANGE_ME" &&
+                ka &&
+                kp && kp != "CHANGE_ME"
+    }
+    signingConfigs {
+        release {
+            if (hasReleaseKeystore) {
+                storeFile file(keystoreProps.getProperty("storeFile"))
+                storePassword keystoreProps.getProperty("storePassword")
+                keyAlias keystoreProps.getProperty("keyAlias")
+                keyPassword keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
     buildTypes {
         release {
             // to make the bug report more readable.
             minifyEnabled false
             shrinkResources false
             debuggable false
-            signingConfig signingConfigs.debug
+            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules-optimize.pro'
             externalNativeBuild {
                 cmake {

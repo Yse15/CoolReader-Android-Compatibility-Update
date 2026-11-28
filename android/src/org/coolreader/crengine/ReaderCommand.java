@@ -139,6 +139,7 @@ public enum ReaderCommand
 	 */
 
 	DCMD_SAVE_LOGCAT(2200),
+	DCMD_READING_CALENDAR(2201),
 	;
 	
 	final int nativeId;
