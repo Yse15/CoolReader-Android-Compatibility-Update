@@ -126,7 +126,7 @@
                     />
                   <ImageButton
                         android:id="@+id/btn_menu"
-                        android:src="?attr/cr3_button_more_drawable"
+                        android:src="@drawable/ic_root_menu_modern"
                         android:scaleType="centerInside"
                         android:padding="6dip"
                         android:background="?attr/cr3_toolbar_button_background_drawable"

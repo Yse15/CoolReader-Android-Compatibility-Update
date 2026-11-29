@@ -146,6 +146,17 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 		}
 	}
 
+	private void applyRootIconFilter(ImageView icon) {
+		if (icon == null)
+			return;
+		android.graphics.ColorMatrixColorFilter filter = ThemeBackgroundHelper.getRootIconColorFilter(mActivity);
+		if (filter != null) {
+			icon.setColorFilter(filter);
+		} else {
+			icon.clearColorFilter();
+		}
+	}
+
 	private int lastPrimaryColor = 0;
 	private int lastSecondaryColor = 0;
 
@@ -181,12 +192,13 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 		}
 		ImageButton btnMenu = mView.findViewById(R.id.btn_menu);
 		if (btnMenu != null) {
-			if (primaryColor != 0) {
-				btnMenu.setColorFilter(primaryColor, android.graphics.PorterDuff.Mode.SRC_IN);
-			} else {
-				btnMenu.clearColorFilter();
-			}
+			btnMenu.setColorFilter(iconColor, android.graphics.PorterDuff.Mode.SRC_IN);
 		}
+		updateDelimiterTheme(R.id.delimiter1);
+		updateDelimiterTheme(R.id.delimiter2);
+		updateDelimiterTheme(R.id.delimiter3);
+		updateDelimiterTheme(R.id.delimiter4);
+		updateDelimiterTheme(R.id.delimiter5);
 	}
 	
 	private final FileInfoChangeListener mFoldersListener = (object, onlyProperties) ->
@@ -438,6 +450,7 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 					return true;
 				});
 			}
+			applyRootIconFilter(icon);
 			mOnlineCatalogsScroll.addView(view);
 		}
 		if (lastPrimaryColor != 0 || lastSecondaryColor != 0)
@@ -456,11 +469,12 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
             ImageView icon = view.findViewById(R.id.item_icon);
             TextView label = view.findViewById(R.id.item_name);
             if (item.getType() == FileInfo.TYPE_DOWNLOAD_DIR)
-                icon.setImageResource(Utils.resolveResourceIdByAttr(mActivity, R.attr.folder_big_bookmark_drawable, R.drawable.folder_bookmark));
+                icon.setImageResource(R.drawable.ic_fs_books_modern);
             else if (item.getType() == FileInfo.TYPE_FS_ROOT)
-                icon.setImageResource(Utils.resolveResourceIdByAttr(mActivity, R.attr.media_flash_microsd_drawable, R.drawable.media_flash_sd_mmc));
+                icon.setImageResource(R.drawable.ic_fs_storage_modern);
             else
-                icon.setImageResource(Utils.resolveResourceIdByAttr(mActivity, R.attr.folder_big_drawable, R.drawable.folder_blue));
+                icon.setImageResource(R.drawable.ic_fs_folder_modern);
+            applyRootIconFilter(icon);
             if (item.title != null)
             	label.setText(item.title); //  filename
             else if (item.getType() == FileInfo.TYPE_FS_ROOT || item.getType() == FileInfo.TYPE_DOWNLOAD_DIR)
@@ -534,6 +548,15 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 				image.setImageResource(R.drawable.ic_lib_titles);
 			else if (item.isBooksBySeriesRoot())
 				image.setImageResource(R.drawable.ic_lib_series);
+			else if (item.isBooksByRatingRoot())
+				image.setImageResource(R.drawable.ic_lib_rating);
+			else if (item.isBooksByStateToReadRoot())
+				image.setImageResource(R.drawable.ic_lib_to_read);
+			else if (item.isBooksByStateReadingRoot())
+				image.setImageResource(R.drawable.ic_lib_reading);
+			else if (item.isBooksByStateFinishedRoot())
+				image.setImageResource(R.drawable.ic_lib_finished);
+			applyRootIconFilter(image);
 			if (label != null) {
 				label.setText(item.filename);
 				label.setMinWidth(coverWidth);
@@ -562,10 +585,21 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 	
 	private void updateDelimiterTheme(int viewId) {
 		View view = mView.findViewById(viewId);
-		InterfaceTheme theme = mActivity.getCurrentTheme();
-		view.setBackgroundResource(theme.getRootDelimiterResourceId());
-		view.setMinimumHeight(theme.getRootDelimiterHeight());
-		view.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.FILL_PARENT, theme.getRootDelimiterHeight()));
+		if (view == null)
+			return;
+		int customColor = ThemeBackgroundHelper.getCustomDividerColor(mActivity);
+		if (customColor != 0) {
+			int dp = ThemeBackgroundHelper.getCustomDividerHeightDp(mActivity);
+			int h = Math.max(1, Math.round(dp * getResources().getDisplayMetrics().density));
+			view.setBackgroundColor(customColor);
+			view.setMinimumHeight(h);
+			view.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.FILL_PARENT, h));
+		} else {
+			InterfaceTheme theme = mActivity.getCurrentTheme();
+			view.setBackgroundResource(theme.getRootDelimiterResourceId());
+			view.setMinimumHeight(theme.getRootDelimiterHeight());
+			view.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.FILL_PARENT, theme.getRootDelimiterHeight()));
+		}
 	}
 	
 	private void createViews() {

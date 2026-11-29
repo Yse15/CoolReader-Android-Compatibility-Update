@@ -454,11 +454,7 @@ public class BaseActivity extends Activity implements Settings {
 			} else if (clBackground != 0) {
 				contentView.setBackgroundColor(clBackground);
 			}
-			int primaryColor = ThemeBackgroundHelper.getPrimaryTextColor(this);
-			int secondaryColor = ThemeBackgroundHelper.getSecondaryTextColor(this);
-			if (primaryColor != 0 || secondaryColor != 0) {
-				ThemeBackgroundHelper.applyAdaptiveTextColor(contentView, primaryColor, secondaryColor);
-			}
+			ThemeBackgroundHelper.applyAdaptiveTheme(this, contentView);
 		} else {
 //			if (bgRes != 0)
 //				getWindow().setBackgroundDrawableResource(bgRes);
@@ -803,10 +799,8 @@ public class BaseActivity extends Activity implements Settings {
 					if (decorView != null) {
 						decorView.setBackgroundColor(android.graphics.Color.BLACK);
 					}
-					if (!mFullscreen) {
-						contentView.setBackground(null);
-						applyWindowBackgroundToContentChild(wnd, contentView);
-					}
+					contentView.setBackground(null);
+					applyWindowBackgroundToContentChild(wnd, contentView);
 				}
 				contentView.setOnApplyWindowInsetsListener((v, insets) -> {
 					if (!mFullscreen) {

@@ -1394,7 +1394,8 @@ public class Engine {
 			final String[] lines = s.split("\n");
 			for (String line : lines) {
 				if (!line.toLowerCase(Locale.US).contains("asec")) {
-					log.d("mount entry: " + line);
+					if (org.coolreader.BuildConfig.DEBUG)
+						log.d("mount entry: " + line);
 					if (line.matches(reg) || line.matches(reg2)) {
 						String[] parts = line.split(" ");
 						for (String part : parts) {
@@ -1725,7 +1726,8 @@ public class Engine {
 					String pathName = new File(fontDir, s)
 							.getAbsolutePath();
 					fontPaths.add(pathName);
-					log.v("found font: " + pathName);
+					if (org.coolreader.BuildConfig.DEBUG)
+						log.v("found font: " + pathName);
 				}
 			}
 		}

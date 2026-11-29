@@ -64,7 +64,8 @@
     </style>
 
     <style name="CheckBox.HC.Dark" parent="@android:style/Widget.Material.CompoundButton.CheckBox">
-        <item name="android:buttonTint">@color/compoundbutton_tint_hc_dark</item>
+        <item name="android:button">@drawable/btn_check_hc_dark</item>
+        <item name="android:buttonTint">@null</item>
     </style>
 
     <style name="RadioButton.Light" parent="@android:style/Widget.Material.Light.CompoundButton.RadioButton">

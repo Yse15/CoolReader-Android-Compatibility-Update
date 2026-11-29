@@ -429,12 +429,50 @@
       <input type="range" id="blurRange" min="0" max="20" value="0" />
     </div>
 
+    <div class="section-title">Разделители</div>
+    <div class="color-box" style="margin-bottom:10px;">
+      <label>Цвет разделителя</label>
+      <div class="color-row">
+        <input type="color" id="dividerPicker" value="#46372C" />
+        <input type="text" class="hex-input" id="dividerHex" value="#46372C" />
+      </div>
+    </div>
+    <div class="slider-group">
+      <div class="slider-header">
+        <span>Толщина разделителей</span>
+        <span id="divHeightVal">2 px</span>
+      </div>
+      <input type="range" id="divHeightRange" min="1" max="8" value="2" />
+    </div>
     <div class="slider-group">
       <div class="slider-header">
         <span>Прозрачность разделителей</span>
         <span id="divVal">20%</span>
       </div>
-      <input type="range" id="divRange" min="0" max="60" value="20" />
+      <input type="range" id="divRange" min="0" max="100" value="20" />
+    </div>
+
+    <div class="section-title">Оттенки значков</div>
+    <div class="slider-group">
+      <div class="toggle-row" style="margin-top:0; margin-bottom:10px;">
+        <div class="pill active" id="iconColorMode">Цветные</div>
+        <div class="pill" id="iconMonoMode">Ч/Б (AMOLED)</div>
+      </div>
+      <div class="slider-header">
+        <span>Оттенок (Hue)</span>
+        <span id="iconHueVal">0°</span>
+      </div>
+      <input type="range" id="iconHueRange" min="0" max="360" value="0" />
+      <div class="slider-header" style="margin-top:6px;">
+        <span>Насыщенность</span>
+        <span id="iconSatVal">100%</span>
+      </div>
+      <input type="range" id="iconSatRange" min="0" max="200" value="100" />
+      <div class="slider-header" style="margin-top:6px;">
+        <span>Контраст</span>
+        <span id="iconContrastVal">100%</span>
+      </div>
+      <input type="range" id="iconContrastRange" min="60" max="180" value="100" />
     </div>
 
     <button class="btn btn-primary" id="copyConfigBtn" style="width:100%; margin-top:6px;">
@@ -460,12 +498,12 @@
 
   <script>
     const PRESETS = [
-      { id: 'horizon', name: 'Горизонт', url: 'android/res/drawable/bg_root_horizon.webp', primary: '#1c1511', secondary: '#5f56c2', veil: 'light', overlay: 0, blur: 0 },
+      { id: 'horizon', name: 'Горизонт', url: 'android/res/drawable/bg_root_horizon.webp', primary: '#46372C', secondary: '#66513B', veil: 'light', overlay: 0, blur: 0, divColor: '#0080ff', divAlpha: 24, iconSat: 68, iconContrast: 143 },
       { id: 'sunset', name: 'Парусник', url: 'android/res/drawable/bg_root_sunset.webp', primary: '#240000', secondary: '#5D4A3E', veil: 'light', overlay: 10, blur: 0 },
-      { id: 'mountains', name: 'Горы', url: 'android/res/drawable/bg_root_mountains.webp', primary: '#000000', secondary: '#5E4D40', veil: 'light', overlay: 0, blur: 2 },
-      { id: 'forest', name: 'Лес', url: 'android/res/drawable/bg_root_forest.webp', primary: '#ffffff', secondary: '#ffffff', veil: 'dark', overlay: 67, blur: 0 },
-      { id: 'village', name: 'Деревня', url: 'android/res/drawable/bg_root_village.webp', primary: '#30ba4b', secondary: '#ffff0f', veil: 'dark', overlay: 43, blur: 5 },
-      { id: 'harvest', name: 'Урожай', url: 'android/res/drawable/bg_root_harvest.webp', primary: '#ffffff', secondary: '#ffff0f', veil: 'dark', overlay: 43, blur: 5 },
+      { id: 'mountains', name: 'Горы', url: 'android/res/drawable/bg_root_mountains.webp', primary: '#000000', secondary: '#5E4D40', veil: 'light', overlay: 0, blur: 2, divColor: '#408080', divAlpha: 39 },
+      { id: 'forest', name: 'Лес', url: 'android/res/drawable/bg_root_forest.webp', primary: '#ffffff', secondary: '#ffffff', veil: 'dark', overlay: 67, blur: 0, divColor: '#793d00', divAlpha: 57, iconSat: 32, iconContrast: 180 },
+      { id: 'village', name: 'Деревня', url: 'android/res/drawable/bg_root_village.webp', primary: '#8cc6c6', secondary: '#000000', veil: 'dark', overlay: 43, blur: 5, divColor: '#030303', divAlpha: 59, iconSat: 30, iconContrast: 180 },
+      { id: 'harvest', name: 'Урожай', url: 'android/res/drawable/bg_root_harvest.webp', primary: '#ffffff', secondary: '#ffff0f', veil: 'dark', overlay: 43, blur: 5, divColor: '#ffff80', divAlpha: 39, iconHue: 224, iconSat: 116, iconContrast: 128 },
       { id: 'wood', name: 'Дерево', url: 'android/res/drawable/bg_paper1.jpg', primary: '#000000', secondary: '#151515', veil: 'light', overlay: 0, blur: 0 },
       { id: 'dark', name: 'Тёмная', url: 'android/res/drawable/bg_paper1_dark.jpg', primary: '#E6E6E6', secondary: '#A0A0A0', veil: 'dark', overlay: 0, blur: 0 },
       { id: 'white', name: 'Белая', color: '#FFFFFF', primary: '#46372C', secondary: '#66513B', veil: 'light', overlay: 0, blur: 0 },
@@ -481,7 +519,13 @@
       overlay: 0,
       veil: 'light',
       blur: 0,
+      dividerColor: '#46372C',
+      dividerHeight: 2,
       dividerAlpha: 20,
+      iconMono: false,
+      iconHue: 0,
+      iconSat: 100,
+      iconContrast: 100,
       tab: 'home',
       tablet: false,
     };
@@ -505,6 +549,13 @@
           state.secondary = p.secondary;
           state.veil = p.veil;
           state.overlay = p.overlay;
+          state.blur = p.blur || 0;
+          state.dividerColor = p.divColor || (p.veil === 'dark' ? '#FFFFFF' : '#46372C');
+          state.dividerAlpha = p.divAlpha !== undefined ? p.divAlpha : 20;
+          state.iconMono = (p.id === 'amoled');
+          state.iconHue = p.iconHue !== undefined ? p.iconHue : 0;
+          state.iconSat = p.iconSat !== undefined ? p.iconSat : 100;
+          state.iconContrast = p.iconContrast !== undefined ? p.iconContrast : ((p.id === 'amoled') ? 135 : 100);
           syncControls();
           renderAll();
         };
@@ -521,10 +572,32 @@
       $('overlayVal').textContent = state.overlay + '%';
       $('blurRange').value = state.blur;
       $('blurVal').textContent = state.blur + ' px';
+      $('dividerPicker').value = state.dividerColor;
+      $('dividerHex').value = state.dividerColor;
+      $('divHeightRange').value = state.dividerHeight;
+      $('divHeightVal').textContent = state.dividerHeight + ' px';
       $('divRange').value = state.dividerAlpha;
       $('divVal').textContent = state.dividerAlpha + '%';
+      $('iconColorMode').classList.toggle('active', !state.iconMono);
+      $('iconMonoMode').classList.toggle('active', state.iconMono);
+      $('iconHueRange').value = state.iconHue;
+      $('iconHueVal').textContent = state.iconHue + '°';
+      $('iconSatRange').value = state.iconSat;
+      $('iconSatVal').textContent = state.iconSat + '%';
+      $('iconContrastRange').value = state.iconContrast;
+      $('iconContrastVal').textContent = state.iconContrast + '%';
       $('veilLight').classList.toggle('active', state.veil === 'light');
       $('veilDark').classList.toggle('active', state.veil === 'dark');
+    }
+
+    function hexToRgb(hex) {
+      const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+      return m ? `${parseInt(m[1], 16)},${parseInt(m[2], 16)},${parseInt(m[3], 16)}` : '70,55,44';
+    }
+
+    function getIconFilterCss() {
+      const sat = state.iconMono ? 0 : state.iconSat;
+      return `filter: grayscale(${state.iconMono ? 1 : 0}) hue-rotate(${state.iconHue}deg) saturate(${sat}%) contrast(${state.iconContrast}%)`;
     }
 
     function renderScreen() {
@@ -541,7 +614,9 @@
       const veilRgb = state.veil === 'light' ? '255,255,255' : '0,0,0';
       $('overlayLayer').style.background = `rgba(${veilRgb}, ${state.overlay / 100})`;
 
-      const divColor = `rgba(${state.veil === 'light' ? '70,55,44' : '255,255,255'}, ${state.dividerAlpha / 100})`;
+      const divColor = `rgba(${hexToRgb(state.dividerColor)}, ${state.dividerAlpha / 100})`;
+      const divStyle = `background:${divColor}; height:${state.dividerHeight}px`;
+      const icoStyle = getIconFilterCss();
       const pStyle = `color:${state.primary}`;
       const sStyle = `color:${state.secondary}`;
       const content = $('screenContent');
@@ -556,11 +631,11 @@
               <div class="cr-info" style="${sStyle}">5.7M fb2 • 45.9% • 19:45</div>
             </div>
             <div class="cr-top-icons" style="${pStyle}">
-              <div class="cr-icon-btn" title="Темы">🖼</div>
-              <div class="cr-icon-btn" title="Меню">⋮</div>
+              <div class="cr-icon-btn" title="Темы" style="${icoStyle}">🖼</div>
+              <div class="cr-icon-btn" title="Меню" style="${icoStyle}">⋮</div>
             </div>
           </div>
-          <div class="cr-divider" style="background:${divColor}"></div>
+          <div class="cr-divider" style="${divStyle}"></div>
           <div class="cr-sec-title" style="${sStyle}">Последние открытые книги</div>
           <div class="cr-hscroll">
             <div class="cr-mini-book">
@@ -576,29 +651,29 @@
               <div class="cr-mini-name" style="${pStyle}">Фрэнк Герберт</div>
             </div>
           </div>
-          <div class="cr-divider" style="background:${divColor}"></div>
+          <div class="cr-divider" style="${divStyle}"></div>
           <div class="cr-sec-title" style="${sStyle}">Открыть книгу из файловой системы</div>
           <div class="cr-hscroll">
-            <div class="cr-tile"><div class="cr-tile-ico">💾</div><div style="${pStyle}">SD</div></div>
-            <div class="cr-tile"><div class="cr-tile-ico">📁</div><div style="${pStyle}">Books</div></div>
-            <div class="cr-tile"><div class="cr-tile-ico">📥</div><div style="${pStyle}">Downloads</div></div>
+            <div class="cr-tile"><div class="cr-tile-ico" style="${icoStyle}">💾</div><div style="${pStyle}">SD</div></div>
+            <div class="cr-tile"><div class="cr-tile-ico" style="${icoStyle}">📁</div><div style="${pStyle}">Books</div></div>
+            <div class="cr-tile"><div class="cr-tile-ico" style="${icoStyle}">📥</div><div style="${pStyle}">Downloads</div></div>
           </div>
-          <div class="cr-divider" style="background:${divColor}"></div>
+          <div class="cr-divider" style="${divStyle}"></div>
           <div class="cr-sec-title" style="${sStyle}">Библиотека</div>
           <div class="cr-hscroll">
-            <div class="cr-tile"><div class="cr-tile-ico">🔍</div><div style="${pStyle}">Найти</div></div>
-            <div class="cr-tile"><div class="cr-tile-ico">🏷</div><div style="${pStyle}">Жанры</div></div>
-            <div class="cr-tile"><div class="cr-tile-ico">👤</div><div style="${pStyle}">Авторы</div></div>
-            <div class="cr-tile"><div class="cr-tile-ico">📚</div><div style="${pStyle}">Названия</div></div>
-            <div class="cr-tile"><div class="cr-tile-ico">🗂</div><div style="${pStyle}">Серии</div></div>
+            <div class="cr-tile"><div class="cr-tile-ico" style="${icoStyle}">🔍</div><div style="${pStyle}">Найти</div></div>
+            <div class="cr-tile"><div class="cr-tile-ico" style="${icoStyle}">🏷</div><div style="${pStyle}">Жанры</div></div>
+            <div class="cr-tile"><div class="cr-tile-ico" style="${icoStyle}">👤</div><div style="${pStyle}">Авторы</div></div>
+            <div class="cr-tile"><div class="cr-tile-ico" style="${icoStyle}">📚</div><div style="${pStyle}">Названия</div></div>
+            <div class="cr-tile"><div class="cr-tile-ico" style="${icoStyle}">🗂</div><div style="${pStyle}">Серии</div></div>
           </div>
-          <div class="cr-divider" style="background:${divColor}"></div>
+          <div class="cr-divider" style="${divStyle}"></div>
           <div class="cr-sec-title" style="${sStyle}">Сетевые библиотеки</div>
           <div class="cr-hscroll">
-            <div class="cr-tile"><div class="cr-tile-ico">➕</div><div style="${pStyle}">Add</div></div>
-            <div class="cr-tile"><div class="cr-tile-ico">🌐</div><div style="${pStyle}">Flibusta</div></div>
-            <div class="cr-tile"><div class="cr-tile-ico">🌐</div><div style="${pStyle}">Lib.ru</div></div>
-            <div class="cr-tile"><div class="cr-tile-ico">🌐</div><div style="${pStyle}">ManyBooks</div></div>
+            <div class="cr-tile"><div class="cr-tile-ico" style="${icoStyle}">➕</div><div style="${pStyle}">Add</div></div>
+            <div class="cr-tile"><div class="cr-tile-ico" style="${icoStyle}">🌐</div><div style="${pStyle}">Flibusta</div></div>
+            <div class="cr-tile"><div class="cr-tile-ico" style="${icoStyle}">🌐</div><div style="${pStyle}">Lib.ru</div></div>
+            <div class="cr-tile"><div class="cr-tile-ico" style="${icoStyle}">🌐</div><div style="${pStyle}">ManyBooks</div></div>
           </div>
         `;
       } else if (state.tab === 'settings') {
@@ -618,7 +693,7 @@
             <span>⬅</span><span>🅰</span><span>CSS</span><span>📄</span><span>👆</span><span>⚙</span>
           </div>
           ${rows.map(([t, s, on]) => `
-            <div class="opt-row" style="border-color:${divColor}">
+            <div class="opt-row" style="border-bottom:${state.dividerHeight}px solid ${divColor}">
               <div>
                 <div class="opt-title" style="${pStyle}">${t}</div>
                 <div class="opt-sub" style="${sStyle}">${s}</div>
@@ -637,7 +712,7 @@
           <div class="menu-grid">
             ${items.map(([ico, lbl]) => `
               <div>
-                <div class="menu-item-ico">${ico}</div>
+                <div class="menu-item-ico" style="${icoStyle}">${ico}</div>
                 <div class="menu-item-lbl" style="${pStyle}">${lbl}</div>
               </div>
             `).join('')}
@@ -652,6 +727,13 @@
         overlayPercent: state.overlay,
         overlayType: state.veil,
         blurPx: state.blur,
+        dividerColor: state.dividerColor,
+        dividerHeightPx: state.dividerHeight,
+        dividerAlphaPercent: state.dividerAlpha,
+        iconMono: state.iconMono,
+        iconHueDeg: state.iconHue,
+        iconSaturationPercent: state.iconSat,
+        iconContrastPercent: state.iconContrast,
       }, null, 2);
     }
 
@@ -667,7 +749,16 @@
 
     $('overlayRange').oninput = e => { state.overlay = +e.target.value; $('overlayVal').textContent = state.overlay + '%'; renderScreen(); };
     $('blurRange').oninput = e => { state.blur = +e.target.value; $('blurVal').textContent = state.blur + ' px'; renderScreen(); };
+    $('dividerPicker').oninput = e => { state.dividerColor = e.target.value; $('dividerHex').value = state.dividerColor; renderScreen(); };
+    $('dividerHex').oninput = e => { if (/^#[0-9a-fA-F]{6}$/.test(e.target.value)) { state.dividerColor = e.target.value; $('dividerPicker').value = state.dividerColor; renderScreen(); } };
+    $('divHeightRange').oninput = e => { state.dividerHeight = +e.target.value; $('divHeightVal').textContent = state.dividerHeight + ' px'; renderScreen(); };
     $('divRange').oninput = e => { state.dividerAlpha = +e.target.value; $('divVal').textContent = state.dividerAlpha + '%'; renderScreen(); };
+
+    $('iconColorMode').onclick = () => { state.iconMono = false; syncControls(); renderScreen(); };
+    $('iconMonoMode').onclick = () => { state.iconMono = true; syncControls(); renderScreen(); };
+    $('iconHueRange').oninput = e => { state.iconHue = +e.target.value; $('iconHueVal').textContent = state.iconHue + '°'; renderScreen(); };
+    $('iconSatRange').oninput = e => { state.iconSat = +e.target.value; $('iconSatVal').textContent = state.iconSat + '%'; renderScreen(); };
+    $('iconContrastRange').oninput = e => { state.iconContrast = +e.target.value; $('iconContrastVal').textContent = state.iconContrast + '%'; renderScreen(); };
 
     $('veilLight').onclick = () => { state.veil = 'light'; syncControls(); renderScreen(); };
     $('veilDark').onclick = () => { state.veil = 'dark'; syncControls(); renderScreen(); };

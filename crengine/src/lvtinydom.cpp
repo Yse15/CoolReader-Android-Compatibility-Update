@@ -8885,7 +8885,6 @@ ldomXPointer ldomDocument::createXPointer( lvPoint pt, int direction, bool stric
             ldomNode * node = getRootNode()->getFirstTextChild();
             return ldomXPointer(node, 0);
         }
-        CRLog::trace("not final node");
         return ptr;
     }
     // printf("finalNode %s\n", UnicodeToLocal(ldomXPointer(finalNode, 0).toString()).c_str());

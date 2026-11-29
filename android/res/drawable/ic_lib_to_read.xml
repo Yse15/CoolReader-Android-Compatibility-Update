@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="36"
+    android:viewportHeight="36">
+    <!-- Bookmark ribbon -->
+    <path
+        android:fillColor="#FB7185"
+        android:strokeColor="#E11D48"
+        android:strokeWidth="1.4"
+        android:strokeLineJoin="round"
+        android:pathData="M10,5 L26,5 C27.1,5 28,5.9 28,7 L28,31 L18,24.5 L8,31 L8,7 C8,5.9 8.9,5 10,5 Z" />
+    <!-- Inner highlight -->
+    <path
+        android:fillColor="#FFE4E6"
+        android:pathData="M13,10 L23,10 L23,13 L13,13 Z" />
+</vector>
+

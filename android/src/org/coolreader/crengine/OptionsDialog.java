@@ -1734,6 +1734,7 @@ public class OptionsDialog extends BaseDialog implements TabContentFactory, Opti
 			setDefaultValue(DeviceInfo.FORCE_HC_THEME ? "HICONTRAST1" : "LIGHT");
 			for (InterfaceTheme theme : InterfaceTheme.allThemes)
 				add(theme.getCode(), getString(theme.getDisplayNameResourceId()));
+			setOnChangeHandler(() -> mProperties.setProperty(PROP_APP_ROOT_BACKGROUND, ""));
 		}
 	}
 	

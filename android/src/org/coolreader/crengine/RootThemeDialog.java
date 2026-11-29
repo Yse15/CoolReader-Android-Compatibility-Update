@@ -58,14 +58,14 @@ public class RootThemeDialog extends BaseDialog {
 	private static final Preset[] PRESETS = new Preset[] {
 			new Preset(R.string.root_theme_wood, "LIGHT", "", R.drawable.background_tiled_light, 0, 0xFF000000),
 			new Preset(R.string.root_theme_dark, "DARK", "", R.drawable.background_tiled_dark, 0, 0xFFFFFFFF),
-			new Preset(R.string.root_theme_white, "WHITE", "", 0, 0xFFFFFFFF, 0xFF46372C),
-			new Preset(R.string.root_theme_amoled, "BLACK", "", 0, 0xFF000000, 0xFFFFFFFF),
-			new Preset(R.string.root_theme_horizon, "LIGHT", "horizon", R.drawable.bg_root_horizon, 0, 0xFF1C1511),
+			new Preset(R.string.root_theme_white, "GRAY2", "white", 0, 0xFFFFFFFF, 0xFF46372C),
+			new Preset(R.string.root_theme_amoled, "HICONTRAST2", "", 0, 0xFF000000, 0xFFFFFFFF),
+			new Preset(R.string.root_theme_horizon, "LIGHT", "horizon", R.drawable.bg_root_horizon, 0, 0xFF46372C),
 			new Preset(R.string.root_theme_sunset, "LIGHT", "sunset", R.drawable.bg_root_sunset, 0, 0xFF240000),
 			new Preset(R.string.root_theme_mountains, "LIGHT", "mountains", R.drawable.bg_root_mountains, 0, 0xFF000000),
-			new Preset(R.string.root_theme_forest, "DARK", "forest", R.drawable.bg_root_forest, 0, 0xFFFFFFFF),
-			new Preset(R.string.root_theme_village, "DARK", "village", R.drawable.bg_root_village, 0, 0xFF30BA4B),
-			new Preset(R.string.root_theme_harvest, "DARK", "harvest", R.drawable.bg_root_harvest, 0, 0xFFFFFFFF),
+			new Preset(R.string.root_theme_forest, "GRAY1", "forest", R.drawable.bg_root_forest, 0, 0xFFFFFFFF),
+			new Preset(R.string.root_theme_village, "GRAY1", "village", R.drawable.bg_root_village, 0, 0xFF8CC6C6),
+			new Preset(R.string.root_theme_harvest, "LIGHT", "harvest", R.drawable.bg_root_harvest, 0, 0xFFFFFFFF),
 	};
 
 	private final CoolReader mCoolReader;

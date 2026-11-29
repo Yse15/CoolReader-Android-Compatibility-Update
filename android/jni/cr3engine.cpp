@@ -480,7 +480,11 @@ jboolean initInternal(JNIEnv *penv, jclass obj, jobjectArray fontArray, jint sdk
     crSetFatalErrorHandler(&cr3androidFatalErrorHandler);
     LOGD("Redirecting CDRLog to Android");
     CRLog::setLogger(new JNICDRLogger());
-    CRLog::setLogLevel(CRLog::LL_TRACE);
+#ifdef NDEBUG
+    CRLog::setLogLevel(CRLog::LL_INFO);
+#else
+    CRLog::setLogLevel(CRLog::LL_DEBUG);
+#endif
     CRLog::info("CREngine log redirected");
     CRLog::info("CRENGINE version %s %s", CR_ENGINE_VERSION, CR_ENGINE_BUILD_DATE);
 

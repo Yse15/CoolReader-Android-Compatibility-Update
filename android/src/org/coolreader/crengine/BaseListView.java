@@ -33,6 +33,10 @@ public class BaseListView  extends ListView {
         setFocusable(true);
         setFocusableInTouchMode(true);
         setFastScrollEnabled(fastScrollEnabled);
+        BaseActivity activity = ThemeBackgroundHelper.unwrapActivity(context);
+        if (activity != null) {
+            ThemeBackgroundHelper.applyAdaptiveTheme(activity, this);
+        }
 	}
 
 	@Override

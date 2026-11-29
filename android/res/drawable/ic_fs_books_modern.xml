@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="36"
+    android:viewportHeight="36">
+    <!-- Folder back -->
+    <path
+        android:fillColor="#3B82F6"
+        android:pathData="M4,8 C4,6.9 4.9,6 6,6 L14,6 L17,9.5 L30,9.5 C31.1,9.5 32,10.4 32,11.5 L32,15 L4,15 Z" />
+    <!-- Folder front -->
+    <path
+        android:fillColor="#60A5FA"
+        android:strokeColor="#2563EB"
+        android:strokeWidth="1.2"
+        android:pathData="M4,12 L32,12 L32,28 C32,29.1 31.1,30 30,30 L6,30 C4.9,30 4,29.1 4,28 Z" />
+    <!-- Red bookmark ribbon -->
+    <path
+        android:fillColor="#F43F5E"
+        android:pathData="M23,12 L27.5,12 L27.5,23 L25.25,20.5 L23,23 Z" />
+</vector>
+

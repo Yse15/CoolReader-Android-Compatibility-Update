@@ -45,6 +45,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
@@ -88,6 +89,10 @@ public class TTSControlService extends BaseService {
 	public static final Logger log = L.create("ttssvc");
 
 	private static final String CR3_UTTERANCE_ID = "cr3UtteranceId";
+	private static final String CR3_CHUNK_UTTERANCE_ID = "cr3ChunkUtteranceId";
+	private static final String CR3_SILENCE_UTTERANCE_ID = "cr3SilenceUtteranceId";
+	private static final int DEFAULT_MAX_TTS_CHUNK_LEN = 3900;
+	private long mPendingPauseMs = 0;
 	private static final int MAX_CONTINUOUS_ERRORS = 3;
 	private static final long INIT_TTS_TIMEOUT = 10000;		// 10 sec.
 	private static final int NOTIFICATION_ID = 1;
@@ -110,7 +115,8 @@ public class TTSControlService extends BaseService {
 	private TextToSpeech mTTS;
 	private boolean mTTSInitialized = false;
 	private String mTTSEnginePackage;
-	private Timer mInitTTSTimer;
+	private final Handler mInitTimeoutHandler = new Handler(Looper.getMainLooper());
+	private int mInitGeneration = 0;
 	private String mAuthors;
 	private String mTitle;
 	private String mCurrentUtterance;
@@ -298,6 +304,7 @@ public class TTSControlService extends BaseService {
 			mMaxVolume = mAudioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
 			int currentVolume = mAudioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
 			if (currentVolume != mPreviousVolume) {
+				mPreviousVolume = currentVolume;
 				if (null != mStatusListener)
 					mStatusListener.onVolumeChanged(currentVolume, mMaxVolume);
 			}
@@ -490,12 +497,12 @@ public class TTSControlService extends BaseService {
 
 				@Override
 				public void onSkipToNext() {
-					sendBroadcast(new Intent(TTSControlService.TTS_CONTROL_ACTION_NEXT));
+					sendBroadcast(new Intent(TTSControlService.TTS_CONTROL_ACTION_NEXT).setPackage(getPackageName()));
 				}
 
 				@Override
 				public void onSkipToPrevious() {
-					sendBroadcast(new Intent(TTSControlService.TTS_CONTROL_ACTION_PREV));
+					sendBroadcast(new Intent(TTSControlService.TTS_CONTROL_ACTION_PREV).setPackage(getPackageName()));
 				}
 			};
 			mMediaSession = new MediaSession(this, "CoolReader TTS");
@@ -696,9 +703,27 @@ public class TTSControlService extends BaseService {
 		}
 		mTTSInitialized = false;
 		final boolean isSpeaking = State.PLAYING == mState;
-		TextToSpeech.OnInitListener onInitListener = status -> {
-			mInitTTSTimer.cancel();
-			mInitTTSTimer = null;
+		final int initGen = ++mInitGeneration;
+		mInitTimeoutHandler.removeCallbacksAndMessages(null);
+		final Runnable timeoutRunnable = () -> {
+			if (initGen != mInitGeneration)
+				return;
+			mInitGeneration++;
+			// TTS engine init hangs, call listener
+			log.e("TTS engine \"" + engine + "\" init failure with timeout!");
+			if (null != listener)
+				listener.onTimedOut();
+			try {
+				if (null != mTTS)
+					mTTS.shutdown();
+			} catch (Exception ignored) {}
+			mTTS = null;
+		};
+		TextToSpeech.OnInitListener onInitListener = status -> mInitTimeoutHandler.post(() -> {
+			if (initGen != mInitGeneration)
+				return;
+			mInitGeneration++;
+			mInitTimeoutHandler.removeCallbacks(timeoutRunnable);
 			L.i("TTS init status: " + status);
 			if (status == TextToSpeech.SUCCESS) {
 				mTTSInitialized = true;
@@ -706,33 +731,19 @@ public class TTSControlService extends BaseService {
 				setupTTSHandlers();
 				if (null != listener)
 					listener.onCreated();
-				if (isSpeaking)
+				if (isSpeaking && null != mCurrentUtterance)
 					say_impl(mCurrentUtterance);
 			} else {
 				try {
-					mTTS.shutdown();
+					if (null != mTTS)
+						mTTS.shutdown();
 				} catch (Exception ignored) {}
 				mTTS = null;
 				if (null != listener)
 					listener.onFailed();
 			}
-		};
-		mInitTTSTimer = new Timer();
-		mInitTTSTimer.schedule(new TimerTask() {
-			@Override
-			public void run() {
-				// TTS engine init hangs, call listener
-				log.e("TTS engine \"" + engine + "\" init failure with timeout!");
-				if (null != listener)
-					listener.onTimedOut();
-				mInitTTSTimer.cancel();
-				mInitTTSTimer = null;
-				try {
-					mTTS.shutdown();
-				} catch (Exception ignored) {}
-				mTTS = null;
-			}
-		}, INIT_TTS_TIMEOUT);
+		});
+		mInitTimeoutHandler.postDelayed(timeoutRunnable, INIT_TTS_TIMEOUT);
 		if (Build.VERSION.SDK_INT > Build.VERSION_CODES.ICE_CREAM_SANDWICH && null != engine && engine.length() > 0)
 			mTTS = new TextToSpeech(this, onInitListener, engine);
 		else
@@ -800,24 +811,111 @@ public class TTSControlService extends BaseService {
 	 */
 	private boolean say_impl(String utterance) {
 		if (null != mTTS) {
-			int ret;
+			int ret = TextToSpeech.SUCCESS;
+			long pauseMs = mPendingPauseMs;
+			mPendingPauseMs = 0;
 			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
 				if (null == mTTSParamsBundle) {
 					mTTSParamsBundle = new Bundle();
 					mTTSParamsBundle.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC);
 				}
-				ret = mTTS.speak(utterance, TextToSpeech.QUEUE_ADD, mTTSParamsBundle, CR3_UTTERANCE_ID);
+				boolean flushed = false;
+				if (pauseMs > 0) {
+					mTTS.playSilentUtterance(pauseMs, TextToSpeech.QUEUE_FLUSH, CR3_SILENCE_UTTERANCE_ID);
+					flushed = true;
+				}
+				int maxLen = getMaxSpeechInputLengthSafe();
+				List<String> chunks = splitUtteranceChunks(utterance, maxLen);
+				int count = chunks.size();
+				for (int i = 0; i < count; i++) {
+					int queueMode = (!flushed && i == 0) ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
+					String uid = (i == count - 1) ? CR3_UTTERANCE_ID : CR3_CHUNK_UTTERANCE_ID;
+					ret = mTTS.speak(chunks.get(i), queueMode, mTTSParamsBundle, uid);
+					if (TextToSpeech.SUCCESS != ret) {
+						mTTS.stop();
+						break;
+					}
+				}
 			} else {
 				if (null == mTTSParamsMap) {
 					mTTSParamsMap = new HashMap<String, String>();
 					mTTSParamsMap.put(TextToSpeech.Engine.KEY_PARAM_STREAM, String.valueOf(AudioManager.STREAM_MUSIC));
 					mTTSParamsMap.put(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, CR3_UTTERANCE_ID);
 				}
-				ret = mTTS.speak(utterance, TextToSpeech.QUEUE_ADD, mTTSParamsMap);
+				if (pauseMs > 0) {
+					mTTS.playSilence(pauseMs, TextToSpeech.QUEUE_FLUSH, null);
+					ret = mTTS.speak(utterance, TextToSpeech.QUEUE_ADD, mTTSParamsMap);
+				} else {
+					ret = mTTS.speak(utterance, TextToSpeech.QUEUE_FLUSH, mTTSParamsMap);
+				}
 			}
 			return TextToSpeech.SUCCESS == ret;
 		}
 		return false;
+	}
+
+	private static int getMaxSpeechInputLengthSafe() {
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2) {
+			int len = TextToSpeech.getMaxSpeechInputLength();
+			if (len > 256)
+				return Math.min(len, DEFAULT_MAX_TTS_CHUNK_LEN);
+		}
+		return DEFAULT_MAX_TTS_CHUNK_LEN;
+	}
+
+	private static List<String> splitUtteranceChunks(String text, int maxLen) {
+		List<String> chunks = new ArrayList<>();
+		if (text == null) {
+			chunks.add(" ");
+			return chunks;
+		}
+		String remaining = text.trim();
+		if (remaining.isEmpty()) {
+			chunks.add(" ");
+			return chunks;
+		}
+		if (remaining.length() <= maxLen) {
+			chunks.add(remaining);
+			return chunks;
+		}
+		while (remaining.length() > maxLen) {
+			int splitAt = -1;
+			// Prefer splitting at sentence boundaries within [maxLen/2..maxLen]
+			int minSplit = Math.max(80, maxLen / 2);
+			for (int i = maxLen; i >= minSplit; i--) {
+				char c = remaining.charAt(i);
+				if (c == '!' || c == '?' || c == '.' || c == ';') {
+					if (i + 1 < remaining.length() && Character.isWhitespace(remaining.charAt(i + 1))) {
+						splitAt = i + 1;
+						break;
+					}
+				}
+			}
+			// Fallback to whitespace
+			if (splitAt < 0) {
+				for (int i = maxLen; i >= 40; i--) {
+					if (Character.isWhitespace(remaining.charAt(i))) {
+						splitAt = i;
+						break;
+					}
+				}
+			}
+			if (splitAt < 0) {
+				splitAt = maxLen;
+			}
+			String chunk = remaining.substring(0, splitAt).trim();
+			if (!chunk.isEmpty()) {
+				chunks.add(chunk);
+			}
+			remaining = remaining.substring(splitAt).trim();
+		}
+		if (!remaining.isEmpty()) {
+			chunks.add(remaining);
+		}
+		if (chunks.isEmpty()) {
+			chunks.add(" ");
+		}
+		return chunks;
 	}
 
 	/**
@@ -827,9 +925,16 @@ public class TTSControlService extends BaseService {
 	private boolean stopUtterance_impl(Runnable callback) {
 		if (null != mTTS) {
 			mOnUtteranceStopOnce = callback;
-			if (mTTS.isSpeaking()) {
-				return mTTS.stop() == TextToSpeech.SUCCESS;
+			boolean wasSpeaking = mTTS.isSpeaking();
+			boolean stopped = mTTS.stop() == TextToSpeech.SUCCESS;
+			if (!wasSpeaking && null != callback) {
+				mOnUtteranceStopOnce = null;
+				callback.run();
 			}
+			return wasSpeaking && stopped;
+		}
+		if (null != callback) {
+			callback.run();
 		}
 		return false;
 	}
@@ -948,13 +1053,15 @@ public class TTSControlService extends BaseService {
 			// Fill list without duplicates
 			// ArraySet can't be using since API level restriction
 			HashMap<Locale, String> languagesMap = new HashMap<>();
-			for (Voice voice : voices) {
-				Locale locale = voice.getLocale();
-				String language = locale.getDisplayLanguage();
-				String country = locale.getDisplayCountry();
-				if (country.length() > 0)
-					language += " (" + country + ")";
-				languagesMap.put(locale, language);
+			if (null != voices) {
+				for (Voice voice : voices) {
+					Locale locale = voice.getLocale();
+					String language = locale.getDisplayLanguage();
+					String country = locale.getDisplayCountry();
+					if (country.length() > 0)
+						language += " (" + country + ")";
+					languagesMap.put(locale, language);
+				}
 			}
 			for (Map.Entry<Locale, String> entry : languagesMap.entrySet()) {
 				list.add(entry.getKey());
@@ -976,9 +1083,11 @@ public class TTSControlService extends BaseService {
 		if (null != mTTS) {
 			list = new ArrayList<Voice>();
 			Set<Voice> voices = mTTS.getVoices();
-			for (Voice voice : voices) {
-				if (voice.getLocale().toString().equalsIgnoreCase(locale.toString()))
-					list.add(voice);
+			if (null != voices) {
+				for (Voice voice : voices) {
+					if (voice.getLocale().toString().equalsIgnoreCase(locale.toString()))
+						list.add(voice);
+				}
 			}
 			Collections.sort(list, (o1, o2) -> o1.getName().compareTo(o2.getName()));
 		}
@@ -1005,6 +1114,8 @@ public class TTSControlService extends BaseService {
 	private boolean setLanguage_impl(String language) {
 		// set language for TTS by locale name
 		synchronized (mLocker) {
+			if (null == mTTS)
+				return false;
 			Locale locale = new Locale(language);
 			int ret = mTTS.setLanguage(locale);
 			if ((ret == TextToSpeech.LANG_AVAILABLE) ||
@@ -1060,12 +1171,14 @@ public class TTSControlService extends BaseService {
 		synchronized (mLocker) {
 			if (null != mTTS) {
 				Set<Voice> voices = mTTS.getVoices();
-				for (Voice voice : voices) {
-					if (voice.getName().equals(voiceName)) {
-						if (TextToSpeech.SUCCESS == mTTS.setVoice(voice)) {
-							mVoice = voice;
-							mLocale = voice.getLocale();
-							return true;
+				if (null != voices) {
+					for (Voice voice : voices) {
+						if (voice.getName().equals(voiceName)) {
+							if (TextToSpeech.SUCCESS == mTTS.setVoice(voice)) {
+								mVoice = voice;
+								mLocale = voice.getLocale();
+								return true;
+							}
 						}
 					}
 				}
@@ -1139,10 +1252,15 @@ public class TTSControlService extends BaseService {
 	}
 
 	public void say(String utterance, BooleanResultCallback callback, Handler handler) {
+		say(utterance, 0, callback, handler);
+	}
+
+	public void say(String utterance, long pauseBeforeMs, BooleanResultCallback callback, Handler handler) {
 		execTask(new Task("say") {
 			@Override
 			public void work() {
 				mCurrentUtterance = utterance;
+				mPendingPauseMs = Math.max(0, pauseBeforeMs);
 				boolean result;
 				if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP)
 					mMediaSessionCallback.onPlay();
@@ -1160,6 +1278,7 @@ public class TTSControlService extends BaseService {
 
 	public void setCurrentUtterance(String utterance) {
 		mCurrentUtterance = utterance;
+		mPendingPauseMs = 0;
 	}
 
 	public void pause(BooleanResultCallback callback, Handler handler) {
@@ -1203,7 +1322,7 @@ public class TTSControlService extends BaseService {
 				else
 					stopWrapper_api_less_than_21();
 				synchronized (mLocker) {
-					result = State.PAUSED == mState;
+					result = State.STOPPED == mState;
 				}
 				if (null != callback)
 					sendTask(handler, () -> callback.onResult(result));
@@ -1424,6 +1543,9 @@ public class TTSControlService extends BaseService {
 			log.d("ERROR: " + e.getMessage());
 		}
 
+		if (mMediaPlayer == null) {
+			return;
+		}
 		int millis = (int) (startTime*1000.0 + 0.5);
 		mMediaPlayer.seekTo(millis);
 
@@ -1432,16 +1554,23 @@ public class TTSControlService extends BaseService {
 			mPlaybackStateBuilder.setState(PlaybackState.STATE_PLAYING,
 					PlaybackState.PLAYBACK_POSITION_UNKNOWN, 0).build());
 		mState = State.PLAYING;
-		mStatusListener.onStateChanged(mState);
+		if (null != mStatusListener)
+			mStatusListener.onStateChanged(mState);
 	}
 
 	public void pauseAudioBook() {
-		mMediaPlayer.pause();
+		if (mMediaPlayer != null) {
+			try {
+				if (mMediaPlayer.isPlaying())
+					mMediaPlayer.pause();
+			} catch (IllegalStateException ignored) {}
+		}
 		mMediaSession.setPlaybackState(
 			mPlaybackStateBuilder.setState(PlaybackState.STATE_PAUSED,
 					PlaybackState.PLAYBACK_POSITION_UNKNOWN, 0).build());
 		mState = State.PAUSED;
-		mStatusListener.onStateChanged(mState);
+		if (null != mStatusListener)
+			mStatusListener.onStateChanged(mState);
 	}
 
 	// ======================================
@@ -1504,22 +1633,22 @@ public class TTSControlService extends BaseService {
 					builder = builder.setLocalOnly(true);
 					// add actions
 					// play/pause
-					PendingIntent playPauseIntent = PendingIntent.getBroadcast(this, 0, new Intent(TTS_CONTROL_ACTION_PLAY_PAUSE), piFlags(PendingIntent.FLAG_UPDATE_CURRENT));
+					PendingIntent playPauseIntent = PendingIntent.getBroadcast(this, 0, new Intent(TTS_CONTROL_ACTION_PLAY_PAUSE).setPackage(getPackageName()), piFlags(PendingIntent.FLAG_UPDATE_CURRENT));
 					Notification.Action.Builder actionBld = new Notification.Action.Builder(mState == State.PAUSED ? R.drawable.ic_media_play : R.drawable.ic_media_pause, "", playPauseIntent);
 					Notification.Action actionPlayPause = actionBld.build();
 					builder = builder.addAction(actionPlayPause);
 					// prev
-					PendingIntent prevIntent = PendingIntent.getBroadcast(this, 0, new Intent(TTS_CONTROL_ACTION_PREV), piFlags(PendingIntent.FLAG_UPDATE_CURRENT));
+					PendingIntent prevIntent = PendingIntent.getBroadcast(this, 0, new Intent(TTS_CONTROL_ACTION_PREV).setPackage(getPackageName()), piFlags(PendingIntent.FLAG_UPDATE_CURRENT));
 					actionBld = new Notification.Action.Builder(R.drawable.ic_media_rew, "", prevIntent);
 					Notification.Action actionPrev = actionBld.build();
 					builder = builder.addAction(actionPrev);
 					// next
-					PendingIntent nextIntent = PendingIntent.getBroadcast(this, 0, new Intent(TTS_CONTROL_ACTION_NEXT), piFlags(PendingIntent.FLAG_UPDATE_CURRENT));
+					PendingIntent nextIntent = PendingIntent.getBroadcast(this, 0, new Intent(TTS_CONTROL_ACTION_NEXT).setPackage(getPackageName()), piFlags(PendingIntent.FLAG_UPDATE_CURRENT));
 					actionBld = new Notification.Action.Builder(R.drawable.ic_media_ff, "", nextIntent);
 					Notification.Action actionNext = actionBld.build();
 					builder = builder.addAction(actionNext);
 					// stop
-					PendingIntent stopIntent = PendingIntent.getBroadcast(this, 0, new Intent(TTS_CONTROL_ACTION_STOP), piFlags(PendingIntent.FLAG_UPDATE_CURRENT));
+					PendingIntent stopIntent = PendingIntent.getBroadcast(this, 0, new Intent(TTS_CONTROL_ACTION_STOP).setPackage(getPackageName()), piFlags(PendingIntent.FLAG_UPDATE_CURRENT));
 					actionBld = new Notification.Action.Builder(R.drawable.ic_media_stop, "", stopIntent);
 					Notification.Action actionStop = actionBld.build();
 					builder = builder.addAction(actionStop);
@@ -1576,6 +1705,9 @@ public class TTSControlService extends BaseService {
 
 					@Override
 					public void onDone(String utteranceId) {
+						if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && !CR3_UTTERANCE_ID.equals(utteranceId)) {
+							return;
+						}
 						if (null != mOnUtteranceStopOnce) {
 							mOnUtteranceStopOnce.run();
 							mOnUtteranceStopOnce = null;
@@ -1597,6 +1729,9 @@ public class TTSControlService extends BaseService {
 					@Override
 					public void onError(String utteranceId) {
 						log.e("TTS error");
+						if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && !CR3_UTTERANCE_ID.equals(utteranceId)) {
+							return;
+						}
 						mContinuousErrors++;
 						if (mContinuousErrors >= MAX_CONTINUOUS_ERRORS) {
 							if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP)
@@ -1629,6 +1764,9 @@ public class TTSControlService extends BaseService {
 					@Override
 					public void onError(String utteranceId, int errorCode) {
 						log.e("TTS error, code=" + errorCode);
+						if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && !CR3_UTTERANCE_ID.equals(utteranceId)) {
+							return;
+						}
 						mContinuousErrors++;
 						if (mContinuousErrors >= MAX_CONTINUOUS_ERRORS) {
 							if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP)

@@ -82,6 +82,10 @@ public class BrowserViewLayout extends ViewGroup {
 		setBrowserProgressStatus(progressStatusEnabled);
 		toolbarView.setBackgroundResource(theme.getBrowserToolbarBackground(toolbarView.isVertical()));
 		toolbarView.onThemeChanged(theme);
+		if (activity != null) {
+			ThemeBackgroundHelper.applyBackground(activity, this);
+			ThemeBackgroundHelper.applyAdaptiveTheme(activity, this);
+		}
 		requestLayout();
 	}
 	

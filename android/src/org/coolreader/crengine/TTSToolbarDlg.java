@@ -57,9 +57,12 @@ import org.coolreader.tts.TTSControlService;
 import org.coolreader.tts.TTSControlServiceAccessor;
 
 import java.io.File;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class TTSToolbarDlg implements Settings {
 	public static final Logger log = L.create("ttsdlg");
@@ -121,20 +124,23 @@ public class TTSToolbarDlg implements Settings {
 	private Runnable audioBookPosRunnable = new Runnable() {
 		@Override
 		public void run() {
+			if (mClosed)
+				return;
 			try{
 				SentenceInfo currentSentence = fetchSelectedSentenceInfo();
 				if(currentSentence != null){
 					mTTSControl.bind(ttsbinder -> ttsbinder.isAudioBookPlaybackAfterSentence(
 						currentSentence,
 						isAfter -> {
-							if(isAfter){
+							if(!mClosed && isAfter){
 								moveSelection(ReaderCommand.DCMD_SELECT_NEXT_SENTENCE, null);
 							}
 						}
 					));
 				}
 			} finally {
-				audioBookPosHandler.postDelayed(this, 500);
+				if (!mClosed)
+					audioBookPosHandler.postDelayed(this, 500);
 			}
 		}
 	};
@@ -154,6 +160,22 @@ public class TTSToolbarDlg implements Settings {
 			return;
 		isSpeaking = false;
 		mClosed = true;
+		audioBookPosHandler.removeCallbacks(audioBookPosRunnable);
+		if (mMotionWatchdog != null) {
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2)
+				mMotionWatchdog.quitSafely();
+			else
+				mMotionWatchdog.quit();
+			mMotionWatchdog = null;
+		}
+		if (wordTimingCalcHandlerThread != null) {
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2)
+				wordTimingCalcHandlerThread.quitSafely();
+			else
+				wordTimingCalcHandlerThread.quit();
+			wordTimingCalcHandlerThread = null;
+			wordTimingCalcHandler = null;
+		}
 		mTTSControl.bind(ttsbinder -> {
 			ttsbinder.stop(result -> {
 				BackgroundThread.instance().postGUI(() -> {
@@ -291,8 +313,181 @@ public class TTSToolbarDlg implements Settings {
 		});
 	}
 
+	private static final long HEADING_PAUSE_MS = 550;
+	private static final long PARAGRAPH_PAUSE_MS = 380;
+	private static final long EXPRESSIVE_SENTENCE_PAUSE_MS = 280;
+	private static final long SENTENCE_PAUSE_MS = 180;
+	private static final long DEFAULT_SENTENCE_PAUSE_MS = 120;
+	private String mLastParagraphPath = null;
+	private String mLastSentenceText = null;
+
+	private static final Map<String, String> YO_MAP = new HashMap<>();
+	private static final Map<String, String> ORDINALS_MAP = new HashMap<>();
+	private static final Pattern YO_PATTERN;
+	private static final Pattern ORDINALS_PATTERN;
+	private static final Pattern PLUS_BETWEEN_DIGITS_PATTERN = Pattern.compile("(?<=\\d)\\s*\\+\\s*(?=\\d)");
+	private static final Pattern PLUS_ISOLATED_PATTERN = Pattern.compile("(?<=\\s)\\+(?=\\s)");
+	private static final Pattern FOOTNOTE_PATTERN = Pattern.compile("\\[(?:\\d+|\\*+)\\]");
+	private static final Pattern LEADING_DASH_PATTERN = Pattern.compile("^[\\u2014\\u2013-]\\s+");
+	private static final Pattern STANDALONE_DASH_PATTERN = Pattern.compile("\\s+[\\u2014\\u2013]\\s+");
+	private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s+");
+
+	static {
+		YO_MAP.put("еще", "ещё");
+		YO_MAP.put("ее", "её");
+		YO_MAP.put("мое", "моё");
+		YO_MAP.put("твое", "твоё");
+		YO_MAP.put("свое", "своё");
+		YO_MAP.put("твоем", "твоём");
+		YO_MAP.put("своем", "своём");
+		YO_MAP.put("берет", "берёт");
+		YO_MAP.put("дает", "даёт");
+		YO_MAP.put("идет", "идёт");
+		YO_MAP.put("найдет", "найдёт");
+		YO_MAP.put("придет", "придёт");
+		YO_MAP.put("пойдет", "пойдёт");
+		YO_MAP.put("ведет", "ведёт");
+		YO_MAP.put("живет", "живёт");
+		YO_MAP.put("несет", "несёт");
+		YO_MAP.put("зовет", "зовёт");
+		YO_MAP.put("поет", "поёт");
+		YO_MAP.put("пьет", "пьёт");
+		YO_MAP.put("бьет", "бьёт");
+		YO_MAP.put("льет", "льёт");
+		YO_MAP.put("ждет", "ждёт");
+		YO_MAP.put("рвет", "рвёт");
+		YO_MAP.put("врет", "врёт");
+		YO_MAP.put("серьезно", "серьёзно");
+		YO_MAP.put("серьезный", "серьёзный");
+		YO_MAP.put("серьезная", "серьёзная");
+		YO_MAP.put("четко", "чётко");
+		YO_MAP.put("жестко", "жёстко");
+		YO_MAP.put("тяжелый", "тяжёлый");
+		YO_MAP.put("свекла", "свёкла");
+		YO_MAP.put("береза", "берёза");
+		YO_MAP.put("шел", "шёл");
+		YO_MAP.put("пошел", "пошёл");
+		YO_MAP.put("пришел", "пришёл");
+		YO_MAP.put("ушел", "ушёл");
+		YO_MAP.put("нашел", "нашёл");
+		YO_MAP.put("вперед", "вперёд");
+		YO_MAP.put("темный", "тёмный");
+		YO_MAP.put("зеленый", "зелёный");
+		YO_MAP.put("желтый", "жёлтый");
+		YO_MAP.put("надежный", "надёжный");
+		YO_MAP.put("самолет", "самолёт");
+		YO_MAP.put("вертолет", "вертолёт");
+		YO_MAP.put("взлет", "взлёт");
+		YO_MAP.put("шофер", "шофёр");
+		YO_MAP.put("легкий", "лёгкий");
+		YO_MAP.put("подъем", "подъём");
+		YO_MAP.put("прием", "приём");
+		YO_MAP.put("привел", "привёл");
+		YO_MAP.put("принес", "принёс");
+		YO_MAP.put("елка", "ёлка");
+		YO_MAP.put("елки", "ёлки");
+		YO_MAP.put("ежик", "ёжик");
+		YO_MAP.put("растет", "растёт");
+
+		ORDINALS_MAP.put("1-й", "первый");
+		ORDINALS_MAP.put("1-ый", "первый");
+		ORDINALS_MAP.put("1-я", "первая");
+		ORDINALS_MAP.put("1-е", "первое");
+		ORDINALS_MAP.put("1-го", "первого");
+		ORDINALS_MAP.put("1-м", "первом");
+		ORDINALS_MAP.put("2-й", "второй");
+		ORDINALS_MAP.put("2-ой", "второй");
+		ORDINALS_MAP.put("2-я", "вторая");
+		ORDINALS_MAP.put("2-е", "второе");
+		ORDINALS_MAP.put("2-го", "второго");
+		ORDINALS_MAP.put("2-м", "втором");
+		ORDINALS_MAP.put("3-й", "третий");
+		ORDINALS_MAP.put("3-ий", "третий");
+		ORDINALS_MAP.put("3-я", "третья");
+		ORDINALS_MAP.put("3-е", "третье");
+		ORDINALS_MAP.put("3-го", "третьего");
+		ORDINALS_MAP.put("3-м", "третьем");
+		ORDINALS_MAP.put("4-й", "четвёртый");
+		ORDINALS_MAP.put("4-ый", "четвёртый");
+		ORDINALS_MAP.put("4-го", "четвёртого");
+		ORDINALS_MAP.put("4-м", "четвёртом");
+		ORDINALS_MAP.put("5-й", "пятый");
+		ORDINALS_MAP.put("5-ый", "пятый");
+		ORDINALS_MAP.put("5-го", "пятого");
+		ORDINALS_MAP.put("5-м", "пятом");
+		ORDINALS_MAP.put("6-й", "шестой");
+		ORDINALS_MAP.put("6-ой", "шестой");
+		ORDINALS_MAP.put("6-го", "шестого");
+		ORDINALS_MAP.put("6-м", "шестом");
+		ORDINALS_MAP.put("7-й", "седьмой");
+		ORDINALS_MAP.put("7-ой", "седьмой");
+		ORDINALS_MAP.put("7-го", "седьмого");
+		ORDINALS_MAP.put("7-м", "седьмом");
+		ORDINALS_MAP.put("8-й", "восьмой");
+		ORDINALS_MAP.put("8-ой", "восьмой");
+		ORDINALS_MAP.put("8-го", "восьмого");
+		ORDINALS_MAP.put("8-м", "восьмом");
+		ORDINALS_MAP.put("9-й", "девятый");
+		ORDINALS_MAP.put("9-ый", "девятый");
+		ORDINALS_MAP.put("9-го", "девятого");
+		ORDINALS_MAP.put("9-м", "девятом");
+		ORDINALS_MAP.put("10-й", "десятый");
+		ORDINALS_MAP.put("10-ый", "десятый");
+		ORDINALS_MAP.put("10-го", "десятого");
+		ORDINALS_MAP.put("10-м", "десятом");
+
+		YO_PATTERN = compileWordMapPattern(YO_MAP);
+		ORDINALS_PATTERN = compileWordMapPattern(ORDINALS_MAP);
+	}
+
+	private static Pattern compileWordMapPattern(Map<String, String> map) {
+		StringBuilder sb = new StringBuilder("(?<![\\p{L}\\p{N}_])(");
+		boolean first = true;
+		for (String key : map.keySet()) {
+			if (!first)
+				sb.append('|');
+			sb.append(Pattern.quote(key));
+			first = false;
+		}
+		sb.append(")(?![\\p{L}\\p{N}_])");
+		return Pattern.compile(sb.toString(), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+	}
+
+	private static String matchCase(String orig, String replacement) {
+		if (orig.length() > 1 && orig.equals(orig.toUpperCase(Locale.ROOT)))
+			return replacement.toUpperCase(Locale.ROOT);
+		if (!orig.isEmpty() && Character.isUpperCase(orig.charAt(0)))
+			return Character.toUpperCase(replacement.charAt(0)) + replacement.substring(1);
+		return replacement;
+	}
+
+	private static String replaceWithMap(String text, Pattern pattern, Map<String, String> map) {
+		Matcher m = pattern.matcher(text);
+		if (!m.find())
+			return text;
+		StringBuffer sb = new StringBuffer();
+		do {
+			String matched = m.group(1);
+			String replacement = map.get(matched.toLowerCase(Locale.ROOT));
+			if (replacement != null) {
+				m.appendReplacement(sb, Matcher.quoteReplacement(matchCase(matched, replacement)));
+			}
+		} while (m.find());
+		m.appendTail(sb);
+		return sb.toString();
+	}
+
 	private String preprocessUtterance(String utterance) {
-		String newUtterance = utterance;
+		if (utterance == null)
+			return "";
+		String newUtterance = replaceWithMap(utterance.trim(), ORDINALS_PATTERN, ORDINALS_MAP);
+		newUtterance = replaceWithMap(newUtterance, YO_PATTERN, YO_MAP);
+		newUtterance = PLUS_BETWEEN_DIGITS_PATTERN.matcher(newUtterance).replaceAll(" плюс ");
+		newUtterance = PLUS_ISOLATED_PATTERN.matcher(newUtterance).replaceAll("плюс");
+		newUtterance = FOOTNOTE_PATTERN.matcher(newUtterance).replaceAll("");
+		newUtterance = LEADING_DASH_PATTERN.matcher(newUtterance).replaceFirst("");
+		newUtterance = STANDALONE_DASH_PATTERN.matcher(newUtterance).replaceAll(", ");
+		newUtterance = WHITESPACE_PATTERN.matcher(newUtterance).replaceAll(" ").trim();
 		if (mGoogleTTSAbbreviationWorkaround) {
 			// Add space before last char if it's dot.
 			int len = newUtterance.length();
@@ -306,6 +501,80 @@ public class TTSToolbarDlg implements Settings {
 		return newUtterance;
 	}
 
+	private static String extractParagraphPath(Selection selection) {
+		if (selection == null || selection.startPos == null)
+			return null;
+		int idx = selection.startPos.indexOf("/text()");
+		return idx >= 0 ? selection.startPos.substring(0, idx) : selection.startPos;
+	}
+
+	private long computePauseBeforeSelection(Selection selection) {
+		String prevPath = mLastParagraphPath;
+		String nextPath = extractParagraphPath(selection);
+		String prevText = mLastSentenceText;
+		mLastParagraphPath = nextPath;
+		mLastSentenceText = selection != null ? selection.text : null;
+		if (prevPath == null || nextPath == null)
+			return 0;
+		if (!prevPath.equals(nextPath)) {
+			if (nextPath.contains("/title") || nextPath.contains("/subtitle"))
+				return HEADING_PAUSE_MS;
+			return PARAGRAPH_PAUSE_MS;
+		}
+		if (prevText == null)
+			return 0;
+		String trimmed = prevText.trim();
+		while (!trimmed.isEmpty()) {
+			char last = trimmed.charAt(trimmed.length() - 1);
+			if (last == '»' || last == '"' || last == '\'' || last == ')' || last == ']' || last == '”' || last == '’') {
+				trimmed = trimmed.substring(0, trimmed.length() - 1).trim();
+			} else {
+				break;
+			}
+		}
+		if (trimmed.isEmpty())
+			return 0;
+		if (trimmed.endsWith("...") || trimmed.endsWith("…") || trimmed.endsWith("?") || trimmed.endsWith("!"))
+			return EXPRESSIVE_SENTENCE_PAUSE_MS;
+		if (trimmed.endsWith(".") || trimmed.endsWith(";") || trimmed.endsWith(":"))
+			return SENTENCE_PAUSE_MS;
+		return DEFAULT_SENTENCE_PAUSE_MS;
+	}
+
+	private static String detectLanguageFromText(String text) {
+		if (text == null || text.isEmpty())
+			return null;
+		int cyrillic = 0;
+		int ukrainian = 0;
+		int latin = 0;
+		for (int i = 0; i < text.length(); i++) {
+			char c = text.charAt(i);
+			if (c >= '\u0400' && c <= '\u04FF') {
+				cyrillic++;
+				if (c == 'і' || c == 'І' || c == 'ї' || c == 'Ї' || c == 'є' || c == 'Є' || c == 'ґ' || c == 'Ґ') {
+					ukrainian++;
+				}
+			} else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+				latin++;
+			}
+		}
+		if (cyrillic > 0 && cyrillic >= latin)
+			return ukrainian > 0 ? "uk" : "ru";
+		if (latin > 0)
+			return "en";
+		return null;
+	}
+
+	private void applyLanguageFallbackIfNeeded(String text) {
+		if (mAutoSetDocLang && (mBookLanguage == null || mBookLanguage.isEmpty())) {
+			String detected = detectLanguageFromText(text);
+			if (detected != null) {
+				mBookLanguage = detected;
+				setupTTSVoice();
+			}
+		}
+	}
+
 	@TargetApi(Build.VERSION_CODES.ECLAIR)
 	private void startMotionWatchdog(){
 		String TAG = "MotionWatchdog";
@@ -316,6 +585,13 @@ public class TTSToolbarDlg implements Settings {
 			return;
 		}
 
+		if (mMotionWatchdog != null) {
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2)
+				mMotionWatchdog.quitSafely();
+			else
+				mMotionWatchdog.quit();
+			mMotionWatchdog = null;
+		}
 		mMotionWatchdog = new HandlerThread("MotionWatchdog");
 		mMotionWatchdog.start();
 		new MotionWatchdogHandler(this, mCoolReader, mMotionWatchdog, mMotionTimeout);
@@ -536,7 +812,15 @@ public class TTSToolbarDlg implements Settings {
 				@Override
 				public void onCurrentSentenceRequested(TTSControlBinder ttsbinder) {
 					if (null != mCurrentSelection) {
-						ttsbinder.say(preprocessUtterance(mCurrentSelection.text), null);
+						applyLanguageFallbackIfNeeded(mCurrentSelection.text);
+						mLastParagraphPath = extractParagraphPath(mCurrentSelection);
+						mLastSentenceText = mCurrentSelection.text;
+						String text = preprocessUtterance(mCurrentSelection.text);
+						if (text.isEmpty()) {
+							onNextSentenceRequested(ttsbinder);
+						} else {
+							ttsbinder.say(text, null);
+						}
 					}
 				}
 
@@ -545,11 +829,17 @@ public class TTSToolbarDlg implements Settings {
 					moveSelection(ReaderCommand.DCMD_SELECT_NEXT_SENTENCE, new ReaderView.MoveSelectionCallback() {
 						@Override
 						public void onNewSelection(Selection selection) {
-							boolean wasSpeaking = isSpeaking;
+							applyLanguageFallbackIfNeeded(selection.text);
+							long pauseMs = computePauseBeforeSelection(selection);
+							String text = preprocessUtterance(selection.text);
+							if (text.isEmpty()) {
+								onNextSentenceRequested(ttsbinder);
+								return;
+							}
 							if (isSpeaking) {
-								ttsbinder.say(preprocessUtterance(selection.text), null);
+								ttsbinder.say(text, pauseMs, null);
 							} else {
-								ttsbinder.setCurrentUtterance(preprocessUtterance(selection.text));
+								ttsbinder.setCurrentUtterance(text);
 							}
 						}
 
@@ -564,6 +854,9 @@ public class TTSToolbarDlg implements Settings {
 					moveSelection(ReaderCommand.DCMD_SELECT_PREV_SENTENCE, new ReaderView.MoveSelectionCallback() {
 						@Override
 						public void onNewSelection(Selection selection) {
+							applyLanguageFallbackIfNeeded(selection.text);
+							mLastParagraphPath = extractParagraphPath(selection);
+							mLastSentenceText = selection.text;
 							if (isSpeaking) {
 								ttsbinder.say(preprocessUtterance(selection.text), null);
 							} else {
@@ -615,11 +908,11 @@ public class TTSToolbarDlg implements Settings {
 		mWindow = new PopupWindow( context );
 		mWindow.setBackgroundDrawable(new BitmapDrawable());
 		mPlayPauseButton.setOnClickListener(
-				v -> mCoolReader.sendBroadcast(new Intent(TTSControlService.TTS_CONTROL_ACTION_PLAY_PAUSE)));
+				v -> mCoolReader.sendBroadcast(new Intent(TTSControlService.TTS_CONTROL_ACTION_PLAY_PAUSE).setPackage(mCoolReader.getPackageName())));
 		backButton.setOnClickListener(
-				v -> mCoolReader.sendBroadcast(new Intent(TTSControlService.TTS_CONTROL_ACTION_PREV)));
+				v -> mCoolReader.sendBroadcast(new Intent(TTSControlService.TTS_CONTROL_ACTION_PREV).setPackage(mCoolReader.getPackageName())));
 		forwardButton.setOnClickListener(
-				v -> mCoolReader.sendBroadcast(new Intent(TTSControlService.TTS_CONTROL_ACTION_NEXT)));
+				v -> mCoolReader.sendBroadcast(new Intent(TTSControlService.TTS_CONTROL_ACTION_NEXT).setPackage(mCoolReader.getPackageName())));
 		optionsButton.setOnClickListener(v -> mTTSControl.bind(ttsbinder -> {
 			OptionsDialog dlg = new OptionsDialog(mCoolReader, OptionsDialog.Mode.TTS, null, null, ttsbinder);
 			dlg.show();
@@ -804,8 +1097,9 @@ public class TTSToolbarDlg implements Settings {
 										  boolean fromUser) {
 				if (mSbVolume.getMax() < 1)
 					return;
-				mTTSControl.bind(ttsbinder -> ttsbinder.setVolume(progress));
 				mVolumeTextView.setText(String.format(Locale.getDefault(), "%s (%d%%)", context.getString(R.string.tts_volume), 100*progress/seekBar.getMax()));
+				if (fromUser)
+					mTTSControl.bind(ttsbinder -> ttsbinder.setVolume(progress));
 			}
 
 			@Override
@@ -844,11 +1138,15 @@ public class TTSToolbarDlg implements Settings {
 			wordTimingCalcHandler.post(
 				new Runnable() {
 						public void run() {
+							if (mClosed)
+								return;
 							List<SentenceInfo> allSentences = SentenceInfoCache.maybeReadCache(sentenceInfoFile);
 							if(allSentences == null){
 								allSentences = mReaderView.getAllSentences();
 								SentenceInfoCache.maybeWriteCache(sentenceInfoFile, allSentences);
 							}
+							if (mClosed)
+								return;
 							wordTimingAudiobookMatcher = new WordTimingAudiobookMatcher(wordTimingFile, allSentences);
 
 							wordTimingAudiobookMatcher.maybeReadSentenceTimingCache(sentenceTimingCacheFile);
@@ -857,11 +1155,15 @@ public class TTSToolbarDlg implements Settings {
 								wordTimingAudiobookMatcher.parseWordTimingsFile();
 								wordTimingAudiobookMatcher.maybeWriteSentenceTimingCache(sentenceTimingCacheFile);
 							}
+							if (mClosed)
+								return;
 
 							moveSelection(ReaderCommand.DCMD_SELECT_FIRST_SENTENCE, null);
 							audioBookPosHandler.postDelayed(audioBookPosRunnable, 500);
 
 							BackgroundThread.instance().postGUI(() -> {
+								if (mClosed)
+									return;
 								mPlayPauseButton.setVisibility(View.VISIBLE);
 								backButton.setVisibility(View.VISIBLE);
 								forwardButton.setVisibility(View.VISIBLE);
@@ -869,7 +1171,7 @@ public class TTSToolbarDlg implements Settings {
 								optionsButton.setVisibility(View.VISIBLE);
 							});
 
-							if(callback != null){
+							if(callback != null && !mClosed){
 								callback.onComplete();
 							}
 						}
@@ -877,6 +1179,9 @@ public class TTSToolbarDlg implements Settings {
 			);
 		}else{
 			wordTimingAudiobookMatcher = null;
+			if(callback != null && !mClosed){
+				callback.onComplete();
+			}
 		}
 	}
 }
