@@ -229,6 +229,24 @@ xml:base="http://lib.ololo.cc/opds/">
 			}
 			return best;
 		}
+		public ArrayList<LinkInfo> getAcquisitionLinks() {
+			ArrayList<LinkInfo> result = new ArrayList<LinkInfo>();
+			for ( LinkInfo link : links ) {
+				if ( link.getPriority() > 0 ) {
+					boolean duplicate = false;
+					for ( LinkInfo existing : result ) {
+						if ( existing.href != null && existing.href.equals(link.href) ) {
+							duplicate = true;
+							break;
+						}
+					}
+					if ( !duplicate )
+						result.add(link);
+				}
+			}
+			java.util.Collections.sort(result, (a, b) -> Integer.compare(b.getPriority(), a.getPriority()));
+			return result;
+		}
 		public String getAuthors() {
 			if ( authors.size()==0 )
 				return null;
@@ -943,7 +961,7 @@ xml:base="http://lib.ololo.cc/opds/">
 							continue;
 						}
 					}
-					if ( response == 301 || response == 302 || response == 307 || response == 303 ) {
+					if ( response == 301 || response == 302 || response == 307 || response == 303 || response == 308 ) {
 						// redirects
 						String redirect = connection.getHeaderField("Location");
 						if (null == redirect) {

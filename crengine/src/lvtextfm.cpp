@@ -1,4 +1,4 @@
-﻿/***************************************************************************
+/***************************************************************************
  *   CoolReader engine                                                     *
  *   Copyright (C) 2007-2014,2019 Vadim Lopatin <coolreader.org@gmail.com> *
  *   Copyright (C) 2011,2019,2020 Konstantin Potapov <pkbo@users.sourceforge.net>
@@ -5056,6 +5056,37 @@ void LFormattedText::Draw( LVDrawBuf * buf, int x, int y, ldomMarkedRangeList * 
                         x0 = x + frmline->x + word->x;
                         y0 = line_y + (frmline->baseline - font->getBaseline()) + word->y;
                         w = h = 0; // unused
+                    }
+                    if ( LVRendGetFontShadowEnabled() && !(srcline->flags & LTEXT_MATH_TRANSFORM) && buf->GetBitsPerPixel() >= 16 ) {
+                        lUInt32 textColor = buf->GetTextColor();
+                        lUInt32 baseBg = buf->GetBackgroundColor();
+                        int textLuma = (((textColor >> 16) & 0xFF) * 77 + ((textColor >> 8) & 0xFF) * 150 + (textColor & 0xFF) * 29) >> 8;
+                        bool largeFont = font->getHeight() >= 40;
+                        int alpha = (textLuma >= 128) ? 192 : (largeFont ? 56 : 48); // 0..255 opacity toward black
+                        int inv = 255 - alpha;
+                        lUInt32 sr = (((baseBg >> 16) & 0xFF) * inv) / 255;
+                        lUInt32 sg = (((baseBg >> 8) & 0xFF) * inv) / 255;
+                        lUInt32 sb = ((baseBg & 0xFF) * inv) / 255;
+                        lUInt32 shadowColor = (sr << 16) | (sg << 8) | sb;
+                        int shadowOffsetX = largeFont ? 2 : 0;
+                        int shadowOffsetY = largeFont ? 2 : 1;
+                        buf->SetTextColor( shadowColor );
+                        font->DrawTextString(
+                            buf,
+                            x0 + shadowOffsetX,
+                            y0 + shadowOffsetY,
+                            str,
+                            word->t.len,
+                            '?',
+                            NULL,
+                            flgHyphen,
+                            srcline->lang_cfg,
+                            drawFlags & ~LTEXT_TD_MASK,
+                            srcline->letter_spacing + word->added_letter_spacing,
+                            word->width,
+                            text_decoration_back_gap,
+                            w, h);
+                        buf->SetTextColor( textColor );
                     }
                     font->DrawTextString(
                         buf,

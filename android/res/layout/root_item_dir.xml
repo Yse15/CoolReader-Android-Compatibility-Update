@@ -16,9 +16,9 @@
 
     <ImageView android:id="@+id/item_icon"
         android:src="?attr/cr3_browser_folder_root_drawable"
-        android:padding="2dip"
-        android:layout_width="48dip"
-        android:layout_height="48dip"
+        android:padding="0dip"
+        android:layout_width="70dip"
+        android:layout_height="70dip"
         android:scaleType="fitCenter"
         android:layout_gravity="center_horizontal|top" 
         />

@@ -187,6 +187,9 @@ void LVRendSetBaseFontWeight(int weight);
  */
 int LVRendGetBaseFontWeight();
 
+void LVRendSetFontShadowEnabled(bool enabled);
+bool LVRendGetFontShadowEnabled();
+
 int measureBorder(ldomNode *enode,int border);
 int lengthToPx( ldomNode *node, css_length_t val, int base_px, int base_em = -1, bool unspecified_as_em=false );
 int scaleForRenderDPI( int value );

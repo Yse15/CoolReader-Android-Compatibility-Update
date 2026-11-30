@@ -470,11 +470,13 @@ public class FileInfo implements Parcelable {
 		return pathname!=null && pathname.startsWith(OPDS_DIR_PREFIX) && getOPDSEntryInfo() != null && getOPDSEntryInfo().getBestAcquisitionLink() != null;
 	}
 	
-	private OPDSUtil.EntryInfo getOPDSEntryInfo() {
+	public OPDSUtil.EntryInfo getOPDSEntryInfo() {
 		if (tag !=null && tag instanceof OPDSUtil.EntryInfo)
 			return (OPDSUtil.EntryInfo)tag;
 		return null;
 	}
+
+	public FileInfo localCopy = null;
 	
 	public OnlineStoreBook getOnlineStoreBookInfo() {
 		if (tag !=null && tag instanceof OnlineStoreBook)

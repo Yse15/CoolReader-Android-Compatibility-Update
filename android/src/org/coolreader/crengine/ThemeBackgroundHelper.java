@@ -96,6 +96,8 @@ public final class ThemeBackgroundHelper {
 		int blurRadius = 0;
 		if ("mountains".equals(bgId))
 			blurRadius = 1;
+		else if ("sunset".equals(bgId))
+			blurRadius = 2;
 		else if ("village".equals(bgId) || "harvest".equals(bgId))
 			blurRadius = 3;
 

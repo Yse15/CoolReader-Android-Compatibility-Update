@@ -36,6 +36,7 @@ import android.content.Context;
 import android.database.DataSetObserver;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
@@ -1427,6 +1428,116 @@ public class OptionsDialog extends BaseDialog implements TabContentFactory, Opti
 		void onComplete(ArrayList<Pair> list, boolean canceled);
 	}
 
+	private static final java.util.concurrent.ConcurrentHashMap<String, Typeface> sFontTypefaceCache = new java.util.concurrent.ConcurrentHashMap<>();
+	private static volatile String[] sFontFileNamesCache = null;
+
+	private static String normalizeFontKey(String s) {
+		if (s == null)
+			return "";
+		StringBuilder sb = new StringBuilder(s.length());
+		for (int i = 0; i < s.length(); i++) {
+			char c = Character.toLowerCase(s.charAt(i));
+			if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+				sb.append(c);
+			}
+		}
+		return sb.toString();
+	}
+
+	private static String findFontFileForFace(String faceName) {
+		if (sFontFileNamesCache == null) {
+			sFontFileNamesCache = Engine.getFontFileNameList();
+		}
+		if (sFontFileNamesCache == null || faceName == null || faceName.isEmpty())
+			return null;
+		String normFace = normalizeFontKey(faceName);
+		if (normFace.isEmpty())
+			return null;
+		String bestPath = null;
+		int bestScore = 0;
+		for (String path : sFontFileNamesCache) {
+			if (path == null)
+				continue;
+			int slash = path.lastIndexOf('/');
+			String fileName = slash >= 0 ? path.substring(slash + 1) : path;
+			int dot = fileName.lastIndexOf('.');
+			if (dot > 0)
+				fileName = fileName.substring(0, dot);
+			String normFile = normalizeFontKey(fileName);
+			if (normFile.isEmpty())
+				continue;
+			int score = 0;
+			if (normFile.equals(normFace)) {
+				score = 100;
+			} else if (normFile.equals(normFace + "regular")) {
+				score = 95;
+			} else if (normFile.startsWith(normFace)) {
+				score = 80;
+				if (normFile.contains("regular"))
+					score += 10;
+				if (normFile.contains("bold") || normFile.contains("italic") || normFile.contains("oblique")
+						|| normFile.contains("thin") || normFile.contains("light") || normFile.contains("black")
+						|| normFile.contains("medium") || normFile.contains("condensed")) {
+					score -= 20;
+				}
+			}
+			if (score > bestScore) {
+				bestScore = score;
+				bestPath = path;
+			}
+		}
+		return bestScore >= 60 ? bestPath : null;
+	}
+
+	private static Typeface loadFontTypeface(String faceName) {
+		Typeface cached = sFontTypefaceCache.get(faceName);
+		if (cached != null)
+			return cached;
+		Typeface tf = null;
+		String path = findFontFileForFace(faceName);
+		if (path != null) {
+			try {
+				tf = Typeface.createFromFile(path);
+			} catch (Exception ignored) {
+			}
+		}
+		if (tf == null) {
+			try {
+				tf = Typeface.create(faceName, Typeface.NORMAL);
+			} catch (Exception ignored) {
+			}
+		}
+		if (tf == null)
+			tf = Typeface.DEFAULT;
+		sFontTypefaceCache.putIfAbsent(faceName, tf);
+		return tf;
+	}
+
+	private static void applyFontPreviewTypeface(final TextView view, final String faceName) {
+		if (view == null)
+			return;
+		if (faceName == null || faceName.isEmpty()) {
+			view.setTag(null);
+			view.setTypeface(Typeface.DEFAULT);
+			return;
+		}
+		view.setTag(faceName);
+		Typeface cached = sFontTypefaceCache.get(faceName);
+		if (cached != null) {
+			view.setTypeface(cached);
+			return;
+		}
+		view.setTypeface(Typeface.DEFAULT);
+		BackgroundThread.instance().postBackground(() -> {
+			final Typeface tf = loadFontTypeface(faceName);
+			BackgroundThread.instance().postGUI(() -> {
+				if (faceName.equals(view.getTag())) {
+					view.setTypeface(tf);
+				}
+			});
+		});
+	}
+
 	protected class FontSelectOption extends ListOption {
 		protected ArrayList<Pair> sourceList;
 		private String langTag;
@@ -1549,6 +1660,13 @@ public class OptionsDialog extends BaseDialog implements TabContentFactory, Opti
 			dlg.show();
 		}
 
+		@Override
+		protected void updateItemContents(final View layout, final Pair item, final ListView listView, final int position) {
+			super.updateItemContents(layout, item, listView, position);
+			TextView view = layout.findViewById(R.id.option_value_text);
+			applyFontPreviewTypeface(view, item != null ? item.value : null);
+		}
+
 		protected void closed() {
 			if (null != sourceList)
 				list = sourceList;
@@ -1564,6 +1682,13 @@ public class OptionsDialog extends BaseDialog implements TabContentFactory, Opti
 			super(owner, label, property);
 			mParentOptions = parentOptions;
 			mPosition = pos;
+		}
+
+		@Override
+		protected void updateItemContents(final View layout, final Pair item, final ListView listView, final int position) {
+			super.updateItemContents(layout, item, listView, position);
+			TextView view = layout.findViewById(R.id.option_value_text);
+			applyFontPreviewTypeface(view, item != null ? item.value : null);
 		}
 
 		public void onClick( Pair item ) {
@@ -2832,6 +2957,7 @@ public class OptionsDialog extends BaseDialog implements TabContentFactory, Opti
 		mOptionsStyles.add(new BoolOption(this, getString(R.string.options_style_floating_punctuation), PROP_FLOATING_PUNCTUATION).setDefaultValue("1").setIconIdByAttr(R.attr.cr3_option_text_floating_punct_drawable, R.drawable.cr3_option_text_other));
 		mOptionsStyles.add(new ListOption(this, getString(R.string.options_text_shaping), PROP_FONT_SHAPING).add(mShaping, mShapingTitles).setDefaultValue("1").setIconIdByAttr(R.attr.cr3_option_text_ligatures_drawable, R.drawable.cr3_option_text_ligatures));
 		mOptionsStyles.add(new BoolOption(this, getString(R.string.options_font_kerning), PROP_FONT_KERNING_ENABLED).setDefaultValue("0").setIconIdByAttr(R.attr.cr3_option_text_kerning_drawable, R.drawable.cr3_option_text_kerning));
+		mOptionsStyles.add(new BoolOption(this, getString(R.string.options_font_shadow), PROP_FONT_SHADOW_ENABLED).setDefaultValue("0").setIconIdByAttr(R.attr.cr3_option_text_bold_drawable, R.drawable.cr3_option_text_bold));
 
 		mOptionsStyles.add(new ImageScalingOption(this, getString(R.string.options_format_image_scaling)).setIconIdByAttr(R.attr.cr3_option_images_drawable, R.drawable.cr3_option_images));
 		mOptionsStyles.add(new ListOption(this, getString(R.string.options_render_font_gamma), PROP_FONT_GAMMA).add(mGammas).setDefaultValue("1.0").setIconIdByAttr(R.attr.cr3_option_font_gamma_drawable, R.drawable.cr3_option_font_gamma));

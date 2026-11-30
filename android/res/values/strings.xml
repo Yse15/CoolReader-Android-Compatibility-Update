@@ -203,6 +203,12 @@
     <string name="options_text_shaping_light">Light (no ligatures)</string>
     <string name="options_text_shaping_full">Full (with ligatures, RTL)</string>
     <string name="options_font_kerning">Font kerning</string>
+    <string name="options_font_shadow">Text shadow</string>
+    <string name="opds_already_downloaded">Downloaded</string>
+    <string name="opds_already_downloaded_msg">This book is already downloaded:\n%s</string>
+    <string name="opds_open_local">Open</string>
+    <string name="opds_download_again">Download again</string>
+    <string name="opds_choose_format">Choose format</string>
     <string name="action_zoom_out">Decrease font size</string>
     <string name="options_style_floating_punctuation">Floating punctuation</string>
     <string name="action_toggle_document_styles">Toggle document styles</string>

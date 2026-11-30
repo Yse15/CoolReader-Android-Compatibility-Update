@@ -109,7 +109,7 @@
                 /-->
               <LinearLayout
                     android:orientation="horizontal"
-                    android:gravity="center_vertical|right"
+                    android:gravity="top|right"
                     android:layout_gravity="top|right"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -124,16 +124,33 @@
                         android:layout_height="44dip"
                         android:contentDescription="@string/dlg_root_theme"
                     />
-                  <ImageButton
-                        android:id="@+id/btn_menu"
-                        android:src="@drawable/ic_root_menu_modern"
-                        android:scaleType="centerInside"
-                        android:padding="6dip"
-                        android:background="?attr/cr3_toolbar_button_background_drawable"
-                        android:layout_width="44dip"
-                        android:layout_height="44dip"
-                        android:contentDescription="@string/btn_toolbar_more"
-                    />
+                  <LinearLayout
+                        android:orientation="vertical"
+                        android:gravity="center_horizontal|top"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content">
+                      <ImageButton
+                            android:id="@+id/btn_menu"
+                            android:src="@drawable/ic_root_menu_modern"
+                            android:scaleType="centerInside"
+                            android:padding="6dip"
+                            android:background="?attr/cr3_toolbar_button_background_drawable"
+                            android:layout_width="44dip"
+                            android:layout_height="44dip"
+                            android:contentDescription="@string/btn_toolbar_more"
+                        />
+                      <ImageButton
+                            android:id="@+id/btn_calendar"
+                            android:src="@drawable/ic_root_calendar_modern"
+                            android:scaleType="centerInside"
+                            android:padding="6dip"
+                            android:background="?attr/cr3_toolbar_button_background_drawable"
+                            android:layout_width="44dip"
+                            android:layout_height="44dip"
+                            android:layout_marginTop="2dip"
+                            android:contentDescription="@string/dlg_reading_calendar"
+                        />
+                  </LinearLayout>
               </LinearLayout>
           </LinearLayout>
 	    </LinearLayout>

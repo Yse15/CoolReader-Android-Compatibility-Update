@@ -6711,6 +6711,7 @@ void LVDocView::propsUpdateDefaults(CRPropRef props) {
     props->setBoolDef(PROP_DISPLAY_INVERSE, false);
     props->setBoolDef(PROP_BOOKMARK_ICONS, false);
     props->setBoolDef(PROP_FONT_KERNING_ENABLED, false);
+    props->setBoolDef(PROP_FONT_SHADOW_ENABLED, false);
     props->setBoolDef(PROP_FLOATING_PUNCTUATION, true);
     props->limitValueMinMax(PROP_HIGHLIGHT_COMMENT_BOOKMARKS, 0, 2, (int)highlight_mode_underline);
     props->setColorDef(PROP_HIGHLIGHT_SELECTION_COLOR, 0xC0C0C0); // silver
@@ -6859,6 +6860,12 @@ CRPropRef LVDocView::propsApply(CRPropRef props) {
             bool kerning = props->getBoolDef(PROP_FONT_KERNING_ENABLED, false);
             fontMan->SetKerning(kerning);
             REQUEST_RENDER("propsApply - kerning")
+        } else if (name == PROP_FONT_SHADOW_ENABLED) {
+            bool shadow = props->getBoolDef(PROP_FONT_SHADOW_ENABLED, false);
+            if (LVRendGetFontShadowEnabled() != shadow) {
+                LVRendSetFontShadowEnabled(shadow);
+                REQUEST_RENDER("propsApply - font shadow")
+            }
         } else if (name == PROP_FONT_SHAPING) {
             int mode = props->getIntDef(PROP_FONT_SHAPING, (int)SHAPING_MODE_HARFBUZZ_LIGHT);
             if (mode >= SHAPING_MODE_FREETYPE && mode <= SHAPING_MODE_HARFBUZZ) {

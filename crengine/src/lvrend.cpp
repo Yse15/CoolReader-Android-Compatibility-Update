@@ -2332,6 +2332,18 @@ int LVRendGetBaseFontWeight()
     return rend_font_base_weight;
 }
 
+static bool rend_font_shadow_enabled = false;
+
+void LVRendSetFontShadowEnabled( bool enabled )
+{
+    rend_font_shadow_enabled = enabled;
+}
+
+bool LVRendGetFontShadowEnabled()
+{
+    return rend_font_shadow_enabled;
+}
+
 LVFontRef getFont(ldomNode * node, css_style_rec_t * style, int documentId)
 {
     int sz;

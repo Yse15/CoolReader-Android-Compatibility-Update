@@ -194,6 +194,10 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 		if (btnMenu != null) {
 			btnMenu.setColorFilter(iconColor, android.graphics.PorterDuff.Mode.SRC_IN);
 		}
+		ImageButton btnCalendar = mView.findViewById(R.id.btn_calendar);
+		if (btnCalendar != null) {
+			btnCalendar.setColorFilter(iconColor, android.graphics.PorterDuff.Mode.SRC_IN);
+		}
 		updateDelimiterTheme(R.id.delimiter1);
 		updateDelimiterTheme(R.id.delimiter2);
 		updateDelimiterTheme(R.id.delimiter3);
@@ -650,6 +654,11 @@ public class CRRootView extends ViewGroup implements CoverpageReadyListener {
 		}
 
 		((ImageButton)mView.findViewById(R.id.btn_menu)).setOnClickListener(v -> showMenu());
+
+		View btnCalendar = mView.findViewById(R.id.btn_calendar);
+		if (btnCalendar != null) {
+			btnCalendar.setOnClickListener(v -> mActivity.showReadingCalendarDialog());
+		}
 
 		mView.findViewById(R.id.current_book).setOnClickListener(v -> {
 			if (currentBook != null) {
