@@ -205,6 +205,7 @@ public class AboutDialog extends BaseDialog implements TabContentFactory {
 		tabs.addTab(tsDonation);
 		
 		setView( tabs );
+		ThemeBackgroundHelper.applyAdaptiveTheme(mCoolReader, tabs);
 
 		// 25% chance to show Donations tab
 		if ((rnd.nextInt() & 3) == 3)
@@ -216,16 +217,18 @@ public class AboutDialog extends BaseDialog implements TabContentFactory {
 	
 	@Override
 	public View createTabContent(String tag) {
-
+		View content = null;
 		if ( "App".equals(tag) )
-			return mAppTab;
+			content = mAppTab;
 		else if ( "Directories".equals(tag) )
-			return mDirsTab;
+			content = mDirsTab;
 		else if ( "License".equals(tag) )
-			return mLicenseTab;
+			content = mLicenseTab;
 		else if ( "Donation".equals(tag) )
-			return mDonationTab;
-		return null;
+			content = mDonationTab;
+		if (content != null)
+			ThemeBackgroundHelper.applyAdaptiveTheme(mCoolReader, content);
+		return content;
 	}
 	
 }

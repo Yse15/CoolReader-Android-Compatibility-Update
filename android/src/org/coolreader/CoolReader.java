@@ -34,6 +34,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.ActivityOptions;
+import android.app.AlertDialog;
 import android.app.AppOpsManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
@@ -61,6 +62,7 @@ import android.view.ViewGroup;
 import org.coolreader.Dictionaries.DictionaryException;
 import org.coolreader.crengine.AboutDialog;
 import org.coolreader.crengine.BackgroundThread;
+import org.coolreader.crengine.BackupManager;
 import org.coolreader.crengine.BaseActivity;
 import org.coolreader.crengine.BookInfo;
 import org.coolreader.crengine.ReadingCalendarDialog;
@@ -165,6 +167,8 @@ public class CoolReader extends BaseActivity {
 	private static final int REQUEST_CODE_OPEN_DOCUMENT_TREE = 11;
 	private static final int REQUEST_CODE_MANAGE_STORAGE_PERM = 12;
 	private static final int REQUEST_CODE_POST_NOTIFICATIONS_PERM = 13;
+	private static final int REQUEST_CODE_EXPORT_BACKUP = 14;
+	private static final int REQUEST_CODE_IMPORT_BACKUP = 15;
 	private boolean mStorageAccessInitialized = false;
 	private boolean mStoragePermissionRequested = false;
 	private boolean mNotificationPermissionRequested = false;
@@ -2004,7 +2008,22 @@ public class CoolReader extends BaseActivity {
 					mOpenDocumentTreeArg = null;
 				}
 			}
-		} //if (requestCode == REQUEST_CODE_OPEN_DOCUMENT_TREE)
+		} else if (requestCode == REQUEST_CODE_EXPORT_BACKUP) {
+			if (resultCode == Activity.RESULT_OK && intent != null && intent.getData() != null) {
+				BackupManager.exportBackup(this, intent.getData());
+			}
+		} else if (requestCode == REQUEST_CODE_IMPORT_BACKUP) {
+			if (resultCode == Activity.RESULT_OK && intent != null && intent.getData() != null) {
+				final Uri sourceUri = intent.getData();
+				new AlertDialog.Builder(this)
+						.setTitle(R.string.backup_import_confirm_title)
+						.setMessage(R.string.backup_import_confirm_msg)
+						.setPositiveButton(android.R.string.ok, (dialog, which) ->
+								BackupManager.importBackup(CoolReader.this, sourceUri))
+						.setNegativeButton(android.R.string.cancel, null)
+						.show();
+			}
+		}
 	}
 
 	public void setDict(String id) {
@@ -2409,6 +2428,39 @@ public class CoolReader extends BaseActivity {
 			mBrowser.refreshOPDSRootDirectory(showInBrowser);
 		if (mHomeFrame != null)
 			mHomeFrame.refreshOnlineCatalogs();
+	}
+
+	public void startExportBackup() {
+		if (mReaderView != null) {
+			mReaderView.flushDailyReadingStats(true);
+		}
+		int profile = getCurrentProfile();
+		if (profile != 0) {
+			saveSettings(profile, null);
+		}
+		saveSettings(0, null);
+		Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+		intent.addCategory(Intent.CATEGORY_OPENABLE);
+		intent.setType("application/zip");
+		intent.putExtra(Intent.EXTRA_TITLE, BackupManager.buildDefaultBackupFileName());
+		try {
+			startActivityForResult(intent, REQUEST_CODE_EXPORT_BACKUP);
+		} catch (Exception e) {
+			log.e("Failed to launch backup export picker", e);
+			showToast(getString(R.string.backup_export_error, e.getMessage()));
+		}
+	}
+
+	public void startImportBackup() {
+		Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+		intent.addCategory(Intent.CATEGORY_OPENABLE);
+		intent.setType("application/zip");
+		try {
+			startActivityForResult(intent, REQUEST_CODE_IMPORT_BACKUP);
+		} catch (Exception e) {
+			log.e("Failed to launch backup import picker", e);
+			showToast(getString(R.string.backup_import_error, e.getMessage()));
+		}
 	}
 
 

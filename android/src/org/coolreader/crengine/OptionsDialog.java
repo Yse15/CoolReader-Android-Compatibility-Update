@@ -73,6 +73,7 @@ import java.io.File;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 
@@ -572,6 +573,30 @@ public class OptionsDialog extends BaseDialog implements TabContentFactory, Opti
 			if (!enabled)
 				return;
 			refreshList();
+		}
+	}
+
+	class ClickActionOption extends OptionBase {
+		private final String mSubtitle;
+		private final Runnable mAction;
+
+		public ClickActionOption(OptionOwner owner, String label, String subtitle, Runnable action) {
+			super(owner, label, null);
+			mSubtitle = subtitle;
+			mAction = action;
+		}
+
+		@Override
+		public String getValueLabel() {
+			return mSubtitle;
+		}
+
+		@Override
+		public void onSelect() {
+			if (!enabled)
+				return;
+			if (mAction != null)
+				mAction.run();
 		}
 	}
 	
@@ -1538,6 +1563,33 @@ public class OptionsDialog extends BaseDialog implements TabContentFactory, Opti
 		});
 	}
 
+	private static final Object sLangFontCacheLock = new Object();
+	private static int sLangFontCacheSourceCount = -1;
+	private static final HashMap<String, ArrayList<String>> sLangFontCache = new HashMap<>();
+
+	private static ArrayList<String> getCachedLangFonts(String langTag, int sourceCount) {
+		if (langTag == null || langTag.isEmpty())
+			return null;
+		synchronized (sLangFontCacheLock) {
+			if (sLangFontCacheSourceCount != sourceCount)
+				return null;
+			ArrayList<String> cached = sLangFontCache.get(langTag);
+			return cached != null ? new ArrayList<>(cached) : null;
+		}
+	}
+
+	private static void putCachedLangFonts(String langTag, int sourceCount, ArrayList<String> matchedFaces) {
+		if (langTag == null || langTag.isEmpty() || matchedFaces == null)
+			return;
+		synchronized (sLangFontCacheLock) {
+			if (sLangFontCacheSourceCount != sourceCount) {
+				sLangFontCache.clear();
+				sLangFontCacheSourceCount = sourceCount;
+			}
+			sLangFontCache.put(langTag, new ArrayList<>(matchedFaces));
+		}
+	}
+
 	protected class FontSelectOption extends ListOption {
 		protected ArrayList<Pair> sourceList;
 		private String langTag;
@@ -1548,24 +1600,49 @@ public class OptionsDialog extends BaseDialog implements TabContentFactory, Opti
 			super(owner, label, property);
 			langTag = null;
 			langDescr = null;
-			BookInfo bookInfo = mReaderView.getBookInfo();
-			if (null != bookInfo) {
-				FileInfo fileInfo = bookInfo.getFileInfo();
-				if (null != fileInfo) {
-					langTag = fileInfo.language;
-					langDescr = Engine.getHumanReadableLocaleName(langTag);
+			if (null != mReaderView) {
+				BookInfo bookInfo = mReaderView.getBookInfo();
+				if (null != bookInfo) {
+					FileInfo fileInfo = bookInfo.getFileInfo();
+					if (null != fileInfo) {
+						langTag = fileInfo.language;
+						langDescr = Engine.getHumanReadableLocaleName(langTag);
+					}
 				}
 			}
 		}
 
-		private void asyncFilterFontsByLanguage(String langTag, FontScanCompleted onComplete) {
+		private ArrayList<Pair> buildPairsFromNames(List<String> names) {
+			ArrayList<Pair> pairs = new ArrayList<>(names.size());
+			for (String name : names) {
+				pairs.add(new Pair(name, name));
+			}
+			return pairs;
+		}
+
+		private void showFontList(ListView listView, ArrayList<Pair> items) {
+			FontSelectOption.this.list = items;
+			listAdapter = new ListOptionAdapter(listView, items);
+			int selindex = getSelectedItemIndex();
+			if (selindex < 0)
+				selindex = 0;
+			listView.setAdapter(listAdapter);
+			listView.setSelection(selindex);
+		}
+
+		private void asyncFilterFontsByLanguage(final ArrayList<Pair> source, final String langTag, final FontScanCompleted onComplete) {
 			BackgroundThread.ensureGUI();
+			if (source == null || source.isEmpty()) {
+				onComplete.onComplete(new ArrayList<>(), false);
+				return;
+			}
 			final Scanner.ScanControl control = new Scanner.ScanControl();
 			final Engine.ProgressControl progress = Services.getEngine().createProgress(R.string.scanning_font_files, control);
-			final ArrayList<Pair> filtered = new ArrayList<Pair>();
+			final ArrayList<Pair> filtered = new ArrayList<>();
+			final ArrayList<String> matchedNames = new ArrayList<>();
 			BackgroundThread.instance().postBackground(() -> {
 				int i = 0;
-				for (Pair pair : list) {
+				for (Pair pair : source) {
 					if (control.isStopped())
 						break;
 					String faceName = pair.value;
@@ -1574,14 +1651,19 @@ public class OptionsDialog extends BaseDialog implements TabContentFactory, Opti
 						case font_lang_compat_full:
 						case font_lang_compat_partial:
 							filtered.add(new Pair(faceName, faceName));
+							matchedNames.add(faceName);
 							break;
 						default:
 							break;
 					}
 					i++;
-					progress.setProgress(10000*i/list.size());
+					progress.setProgress(10000 * i / source.size());
 				}
-				onComplete.onComplete(filtered, control.isStopped());
+				boolean stopped = control.isStopped();
+				if (!stopped) {
+					putCachedLangFonts(langTag, source.size(), matchedNames);
+				}
+				onComplete.onComplete(filtered, stopped);
 				progress.hide();
 			});
 		}
@@ -1596,20 +1678,40 @@ public class OptionsDialog extends BaseDialog implements TabContentFactory, Opti
 
 			View panel = mInflater.inflate(R.layout.option_lang_filter, null);
 			layout.addView(panel);
-			CompoundButton filter_by_lang = panel.findViewById(R.id.filter_by_lang);
-			if (null != langDescr && langDescr.length() > 0) {
+			final CompoundButton filter_by_lang = panel.findViewById(R.id.filter_by_lang);
+			final boolean hasLang = (null != langDescr && langDescr.length() > 0 && null != langTag && langTag.length() > 0);
+			if (hasLang) {
 				filter_by_lang.setText(mActivity.getString(R.string.filter_by_book_language_s, langDescr));
 			} else {
 				filter_by_lang.setText(mActivity.getString(R.string.filter_by_book_language_s, mActivity.getString(R.string.undetermined)));
 				filter_by_lang.setEnabled(false);
 			}
+
+			final ArrayList<Pair> fullList = (sourceList != null) ? sourceList : list;
+			sourceList = fullList;
+
+			ArrayList<Pair> initialList = fullList;
+			boolean needAsyncInitialFilter = false;
+			final boolean wantFilter = hasLang && mProperties.getBool(PROP_APP_FONT_FILTER_BY_LANG, true);
+			if (wantFilter) {
+				ArrayList<String> cached = getCachedLangFonts(langTag, fullList.size());
+				if (cached != null) {
+					if (!cached.isEmpty()) {
+						initialList = buildPairsFromNames(cached);
+						filter_by_lang.setChecked(true);
+					} else {
+						filter_by_lang.setChecked(false);
+					}
+				} else {
+					filter_by_lang.setChecked(true);
+					needAsyncInitialFilter = true;
+				}
+			} else {
+				filter_by_lang.setChecked(false);
+			}
+
 			final ListView listView = new BaseListView(mActivity, false);
-			listAdapter = new ListOptionAdapter(listView, list);
-			int selItem = getSelectedItemIndex();
-			if ( selItem<0 )
-				selItem = 0;
-			listView.setAdapter(listAdapter);
-			listView.setSelection(selItem);
+			showFontList(listView, initialList);
 			layout.addView(listView);
 
 			listView.setOnItemClickListener((adapter, listview, position, id) -> {
@@ -1619,45 +1721,55 @@ public class OptionsDialog extends BaseDialog implements TabContentFactory, Opti
 				closed();
 			});
 
-			filter_by_lang.setOnCheckedChangeListener((buttonView, isChecked) -> {
-				if (isChecked) {
-					asyncFilterFontsByLanguage(langTag, (list, canceled) -> {
-						if (!canceled) {
-							BackgroundThread.instance().executeGUI(() -> {
-								FontSelectOption.this.sourceList = FontSelectOption.this.list;
-								FontSelectOption.this.list = list;
-								listAdapter = new ListOptionAdapter(listView, list);
-								int selindex = getSelectedItemIndex();
-								if ( selindex<0 )
-									selindex = 0;
-								listView.setAdapter(listAdapter);
-								listView.setSelection(selindex);
-							});
-						} else {
-							BackgroundThread.instance().executeGUI(() -> {
-								filter_by_lang.setChecked(false);
-							});
-						}
-					});
-				} else {
-					if (null != sourceList) {
-						list = sourceList;
-						listAdapter = new ListOptionAdapter(listView, list);
-						int selindex = getSelectedItemIndex();
-						if (selindex < 0)
-							selindex = 0;
-						listView.setAdapter(listAdapter);
-						listView.setSelection(selindex);
+			final boolean[] suppressFilterChange = new boolean[] { false };
+			final Runnable triggerLanguageFilter = () -> {
+				ArrayList<String> cached = getCachedLangFonts(langTag, fullList.size());
+				if (cached != null) {
+					if (!cached.isEmpty()) {
+						showFontList(listView, buildPairsFromNames(cached));
+					} else {
+						suppressFilterChange[0] = true;
+						filter_by_lang.setChecked(false);
+						suppressFilterChange[0] = false;
+						showFontList(listView, fullList);
 					}
+					return;
+				}
+				asyncFilterFontsByLanguage(fullList, langTag, (filtered, canceled) ->
+					BackgroundThread.instance().executeGUI(() -> {
+						if (!dlg.isShowing() || !filter_by_lang.isChecked())
+							return;
+						if (canceled || filtered.isEmpty()) {
+							suppressFilterChange[0] = true;
+							filter_by_lang.setChecked(false);
+							suppressFilterChange[0] = false;
+							showFontList(listView, fullList);
+						} else {
+							showFontList(listView, filtered);
+						}
+					})
+				);
+			};
+
+			filter_by_lang.setOnCheckedChangeListener((buttonView, isChecked) -> {
+				if (suppressFilterChange[0])
+					return;
+				mProperties.setBool(PROP_APP_FONT_FILTER_BY_LANG, isChecked);
+				if (isChecked) {
+					triggerLanguageFilter.run();
+				} else {
+					showFontList(listView, fullList);
 				}
 			});
 
 			dlg.setOnDismissListener(dialog -> closed());
 
-			// TODO: set checked for for filter_by_lang (save in settings)
-
 			dlg.setView(layout);
 			dlg.show();
+
+			if (needAsyncInitialFilter) {
+				triggerLanguageFilter.run();
+			}
 		}
 
 		@Override
@@ -2910,7 +3022,7 @@ public class OptionsDialog extends BaseDialog implements TabContentFactory, Opti
 
 		mOptionsStyles = new OptionsListView(getContext());
 		mFontHintingOption = new ListOption(this, getString(R.string.options_font_hinting), PROP_FONT_HINTING).add(mHinting, mHintingTitles).setDefaultValue("2").setIconIdByAttr(R.attr.cr3_option_text_hinting_drawable, R.drawable.cr3_option_text_hinting);
-		OptionBase fontOption = new FontSelectOption(this, getString(R.string.options_font_face), PROP_FONT_FACE).add(mFontFaces).setDefaultValue(mFontFaces[0]).setIconIdByAttr(R.attr.cr3_option_font_face_drawable, R.drawable.cr3_option_font_face);
+		OptionBase fontOption = new FontSelectOption(this, getString(R.string.options_font_face), PROP_FONT_FACE).add(mFontFaces).setDefaultValue(DeviceInfo.DEF_FONT_FACE).setIconIdByAttr(R.attr.cr3_option_font_face_drawable, R.drawable.cr3_option_font_face);
 		mOptionsStyles.add(fontOption);
 		mOptionsStyles.add(new NumberPickerOption(this, getString(R.string.options_font_size), PROP_FONT_SIZE).setMinValue(mActivity.getMinFontSize()).setMaxValue(mActivity.getMaxFontSize()).setDefaultValue("24").setIconIdByAttr(R.attr.cr3_option_font_size_drawable, R.drawable.cr3_option_font_size));
 		mFontWeightOption = (ListOption) new ListOption(this, getString(R.string.options_font_weight), PROP_FONT_BASE_WEIGHT).setIconIdByAttr(R.attr.cr3_option_text_bold_drawable, R.drawable.cr3_option_text_bold);
@@ -3088,6 +3200,22 @@ public class OptionsDialog extends BaseDialog implements TabContentFactory, Opti
 		mOptionsApplication.add(new BoolOption(this, getString(R.string.options_app_browser_hide_empty_dirs), PROP_APP_FILE_BROWSER_HIDE_EMPTY_FOLDERS).setComment(getString(R.string.options_hide_empty_dirs_slowdown)).setDefaultValue("0").noIcon());
 		mOptionsApplication.add(new BoolOption(this, getString(R.string.options_app_browser_hide_empty_genres), PROP_APP_FILE_BROWSER_HIDE_EMPTY_GENRES).setDefaultValue("0").noIcon());
 		mOptionsApplication.add(new BoolOption(this, getString(R.string.mi_book_browser_simple_mode), PROP_APP_FILE_BROWSER_SIMPLE_MODE).noIcon());
+		if (mActivity instanceof CoolReader) {
+			mOptionsApplication.add(new ClickActionOption(this,
+					getString(R.string.options_app_backup_export),
+					getString(R.string.options_app_backup_export_desc),
+					() -> {
+						dismiss();
+						((CoolReader) mActivity).startExportBackup();
+					}).noIcon());
+			mOptionsApplication.add(new ClickActionOption(this,
+					getString(R.string.options_app_backup_import),
+					getString(R.string.options_app_backup_import_desc),
+					() -> {
+						dismiss();
+						((CoolReader) mActivity).startImportBackup();
+					}).noIcon());
+		}
 		/*
 		  Commented until the appearance of free implementation of the binding to the Google Drive (R)
 		if (BuildConfig.GSUITE_AVAILABLE && DeviceInfo.getSDKLevel() >= Build.VERSION_CODES.ICE_CREAM_SANDWICH) {

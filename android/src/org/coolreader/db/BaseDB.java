@@ -273,4 +273,24 @@ public abstract class BaseDB {
 			mDB.endTransaction();
 		}
 	}
+
+	/**
+	 * Flush active transaction and checkpoint WAL so the single .sqlite file holds all committed data.
+	 */
+	public void checkpointWal() {
+		if (mDB != null && mDB.isOpen()) {
+			android.database.Cursor c = null;
+			try {
+				flush();
+				c = mDB.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null);
+				if (c != null)
+					c.moveToFirst();
+			} catch (Exception e) {
+				log.w("Failed to checkpoint WAL: " + e.getMessage());
+			} finally {
+				if (c != null)
+					c.close();
+			}
+		}
+	}
 }

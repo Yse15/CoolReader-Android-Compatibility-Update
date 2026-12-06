@@ -186,6 +186,8 @@ public class BaseActivity extends Activity implements Settings {
 		//maxFontSize = 100*densityDpi/72;		// 100pt
 		maxFontSize = sz/8;
 
+		// Extract bundled OFL fonts before Engine initializes in Services.startServices()
+		BundledFontsHelper.extract(this);
 		// create settings
 		mSettingsManager = new SettingsManager(this);
 		// create rest of settings
@@ -1701,6 +1703,15 @@ public class BaseActivity extends Activity implements Settings {
 		setSettings(mSettingsManager.get(), -1, true);
 	}
 
+	public File getSettingsFileObject(int profile) {
+		return mSettingsManager.getSettingsFile(profile);
+	}
+
+	public void reloadSettingsFromDisk() {
+		final Properties loaded = mSettingsManager.loadSettings(currentProfile);
+		mSettingsManager.setSettings(loaded, 0, true);
+	}
+
 	private static class SettingsManager {
 
 		public static final Logger log = L.create("cr");
@@ -1901,7 +1912,11 @@ public class BaseActivity extends Activity implements Settings {
 				changed = true;
 			}
 			if (!isValidFontFace(currentValue)) {
-				if (isValidFontFace("Droid Sans"))
+				if (isValidFontFace("Literata"))
+					currentValue = "Literata";
+				else if (isValidFontFace("PT Serif"))
+					currentValue = "PT Serif";
+				else if (isValidFontFace("Droid Sans"))
 					currentValue = "Droid Sans";
 				else if (isValidFontFace("Roboto"))
 					currentValue = "Roboto";

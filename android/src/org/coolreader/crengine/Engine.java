@@ -1700,6 +1700,9 @@ public class Engine {
 
 	private static String[] findFonts() {
 		ArrayList<File> dirs = new ArrayList<File>();
+		File bundledFontsDir = BundledFontsHelper.getBundledFontsDir();
+		if (bundledFontsDir != null)
+			dirs.add(bundledFontsDir);
 		File[] dataDirs = getDataDirectories("fonts", false, false);
 		for (File dir : dataDirs)
 			dirs.add(dir);
@@ -1722,12 +1725,14 @@ public class Engine {
 							;
 				});
 				// append path
-				for (String s : fileList) {
-					String pathName = new File(fontDir, s)
-							.getAbsolutePath();
-					fontPaths.add(pathName);
-					if (org.coolreader.BuildConfig.DEBUG)
-						log.v("found font: " + pathName);
+				if (fileList != null) {
+					for (String s : fileList) {
+						String pathName = new File(fontDir, s)
+								.getAbsolutePath();
+						fontPaths.add(pathName);
+						if (org.coolreader.BuildConfig.DEBUG)
+							log.v("found font: " + pathName);
+					}
 				}
 			}
 		}
@@ -1738,6 +1743,9 @@ public class Engine {
 	public static final ArrayList<String> getFontsDirs() {
 		HashMap<String, Integer> dirsCapacity = new HashMap<>();
 		ArrayList<File> dirs = new ArrayList<>();
+		File bundledFontsDir = BundledFontsHelper.getBundledFontsDir();
+		if (bundledFontsDir != null)
+			dirs.add(bundledFontsDir);
 		File[] dataDirs = getDataDirectories("fonts", false, false);
 		for (File dir : dataDirs)
 			dirs.add(dir);

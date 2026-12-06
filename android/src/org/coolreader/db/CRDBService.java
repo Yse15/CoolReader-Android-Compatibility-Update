@@ -31,6 +31,7 @@ import android.os.Binder;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.util.Log;
 
 import org.coolreader.crengine.BackgroundThread;
@@ -47,6 +48,9 @@ import org.coolreader.crengine.Scanner;
 import org.coolreader.crengine.Utils;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 
@@ -74,6 +78,119 @@ public class CRDBService extends BaseService {
 
     public void reopenDatabase(final Runnable onComplete) {
 		execTask(new ReOpenDatabaseTask(onComplete));
+	}
+
+	public interface BackupFileCallback {
+		void onReady(File mainDbFile);
+	}
+
+	public interface RestoreResultCallback {
+		void onComplete(boolean success, String errorMessage);
+	}
+
+	private static void copyDbFile(File src, File dst) throws IOException {
+		byte[] buf = new byte[16384];
+		try (FileInputStream in = new FileInputStream(src);
+			 FileOutputStream out = new FileOutputStream(dst)) {
+			int len;
+			while ((len = in.read(buf)) != -1) {
+				out.write(buf, 0, len);
+			}
+			out.getFD().sync();
+		}
+	}
+
+	public void prepareMainDBForBackup(final BackupFileCallback callback, final Handler handler) {
+		execTask(new Task("prepareMainDBForBackup") {
+			@Override
+			public void work() {
+				mainDB.checkpointWal();
+				File dbFile = mainDB.getFileName();
+				if (dbFile == null) {
+					dbFile = new File(getDatabaseDir(), "cr3db.sqlite");
+				}
+				final File result = dbFile;
+				if (callback != null) {
+					sendTask(handler, () -> callback.onReady(result));
+				}
+			}
+		});
+	}
+
+	public void restoreMainDBFromFile(final File sourceDbFile, final RestoreResultCallback callback, final Handler handler) {
+		execTask(new Task("restoreMainDBFromFile") {
+			@Override
+			public void work() {
+				boolean ok = false;
+				String errorMessage = null;
+				clearCaches();
+				mainDB.close();
+				coverDB.close();
+
+				File dir = getDatabaseDir();
+				File targetDb = new File(dir, "cr3db.sqlite");
+				File backupOld = new File(dir, "cr3db.sqlite.pre_restore");
+				File walFile = new File(dir, "cr3db.sqlite-wal");
+				File shmFile = new File(dir, "cr3db.sqlite-shm");
+
+				if (backupOld.exists())
+					backupOld.delete();
+				boolean hasPrev = false;
+				if (targetDb.exists()) {
+					try {
+						copyDbFile(targetDb, backupOld);
+						hasPrev = true;
+					} catch (IOException e) {
+						log.w("Failed to backup current DB before restore: " + e.getMessage());
+					}
+				}
+				if (walFile.exists())
+					walFile.delete();
+				if (shmFile.exists())
+					shmFile.delete();
+
+				try {
+					copyDbFile(sourceDbFile, targetDb);
+					ok = mainDB.open(dir);
+					if (!ok) {
+						errorMessage = "Failed to open restored database";
+					}
+				} catch (Exception e) {
+					ok = false;
+					errorMessage = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+					log.e("Error restoring mainDB", e);
+				}
+
+				if (!ok) {
+					mainDB.close();
+					if (targetDb.exists())
+						targetDb.delete();
+					if (walFile.exists())
+						walFile.delete();
+					if (shmFile.exists())
+						shmFile.delete();
+					if (hasPrev && backupOld.exists()) {
+						try {
+							copyDbFile(backupOld, targetDb);
+						} catch (IOException ignored) {
+						}
+					}
+					mainDB.open(dir);
+				}
+
+				coverDB.open(dir);
+				if (backupOld.exists())
+					backupOld.delete();
+				if (sourceDbFile.exists())
+					sourceDbFile.delete();
+
+				final boolean finalOk = ok;
+				final String finalErr = errorMessage;
+				if (callback != null) {
+					sendTask(handler, () -> callback.onComplete(finalOk, finalErr));
+				}
+			}
+		});
 	}
 
     @Override
@@ -838,6 +955,14 @@ public class CRDBService extends BaseService {
 
 		public void loadDayReadingDetails(final int dayYyyymmdd, final DayReadingDetailsCallback callback, final Handler handler) {
 			getService().loadDayReadingDetails(dayYyyymmdd, callback, handler);
+		}
+
+		public void prepareMainDBForBackup(final BackupFileCallback callback) {
+			getService().prepareMainDBForBackup(callback, new Handler(Looper.getMainLooper()));
+		}
+
+		public void restoreMainDBFromFile(final File sourceDbFile, final RestoreResultCallback callback) {
+			getService().restoreMainDBFromFile(sourceDbFile, callback, new Handler(Looper.getMainLooper()));
 		}
     }
 
