@@ -485,7 +485,12 @@ public class Engine {
 							mProgress.setButton(DialogInterface.BUTTON_NEGATIVE,
 									mActivity.getString(R.string.dlg_button_cancel),
 									(dialog, which) -> dialog.cancel());
-							mProgress.setProgress(mainProgress);
+							if (mainProgress < 0) {
+								mProgress.setIndeterminate(true);
+							} else {
+								mProgress.setIndeterminate(false);
+								mProgress.setProgress(mainProgress);
+							}
 							mProgress.setTitle(mActivity
 											.getResources()
 											.getString(
@@ -516,7 +521,12 @@ public class Engine {
 						mProgress = null;
 					}
 				} else {
-					mProgress.setProgress(mainProgress);
+					if (mainProgress < 0) {
+						mProgress.setIndeterminate(true);
+					} else {
+						mProgress.setIndeterminate(false);
+						mProgress.setProgress(mainProgress);
+					}
 					mProgress.setMessage(msg);
 					if (!mProgress.isShowing()) {
 						mProgress.show();

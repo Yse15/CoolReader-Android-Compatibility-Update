@@ -2760,6 +2760,7 @@ public class OptionsDialog extends BaseDialog implements TabContentFactory, Opti
 		mOptionsBrowser.add(new BoolOption(this, getString(R.string.options_app_scan_book_props), PROP_APP_BOOK_PROPERTY_SCAN_ENABLED).setDefaultValue("1").noIcon());
 		mOptionsBrowser.add(new BoolOption(this, getString(R.string.options_app_browser_hide_empty_dirs), PROP_APP_FILE_BROWSER_HIDE_EMPTY_FOLDERS).setComment(getString(R.string.options_hide_empty_dirs_slowdown)).setDefaultValue("0").noIcon());
 		mOptionsBrowser.add(new BoolOption(this, getString(R.string.options_app_browser_hide_empty_genres), PROP_APP_FILE_BROWSER_HIDE_EMPTY_GENRES).setDefaultValue("0").noIcon());
+		mOptionsBrowser.add(createOpdsPreferredFormatOption());
 		mOptionsBrowser.add(new ListOption(this, getString(R.string.options_app_backlight_screen), PROP_APP_SCREEN_BACKLIGHT).add(mBacklightLevels, mBacklightLevelsTitles).setDefaultValue("-1").noIcon());
 		mOptionsBrowser.add(new LangOption(this).noIcon());
 		mOptionsBrowser.add(new PluginsOption(this, getString(R.string.options_app_plugins)).noIcon());
@@ -2774,6 +2775,15 @@ public class OptionsDialog extends BaseDialog implements TabContentFactory, Opti
 		
 		body.addView(mOptionsBrowser);
 		setView(view);
+	}
+
+	private OptionBase createOpdsPreferredFormatOption() {
+		String[] values = { "", "fb2", "epub", "fb3", "mobi", "rtf" };
+		String[] labels = { getString(R.string.opds_format_ask), "FB2", "EPUB", "FB3", "MOBI", "RTF" };
+		return new ListOption(this, getString(R.string.opds_preferred_format), PROP_APP_OPDS_PREFERRED_FORMAT)
+				.add(values, labels)
+				.setDefaultValue("")
+				.noIcon();
 	}
 
 	@TargetApi(Build.VERSION_CODES.LOLLIPOP)
@@ -3200,6 +3210,7 @@ public class OptionsDialog extends BaseDialog implements TabContentFactory, Opti
 		mOptionsApplication.add(new BoolOption(this, getString(R.string.options_app_browser_hide_empty_dirs), PROP_APP_FILE_BROWSER_HIDE_EMPTY_FOLDERS).setComment(getString(R.string.options_hide_empty_dirs_slowdown)).setDefaultValue("0").noIcon());
 		mOptionsApplication.add(new BoolOption(this, getString(R.string.options_app_browser_hide_empty_genres), PROP_APP_FILE_BROWSER_HIDE_EMPTY_GENRES).setDefaultValue("0").noIcon());
 		mOptionsApplication.add(new BoolOption(this, getString(R.string.mi_book_browser_simple_mode), PROP_APP_FILE_BROWSER_SIMPLE_MODE).noIcon());
+		mOptionsApplication.add(createOpdsPreferredFormatOption());
 		if (mActivity instanceof CoolReader) {
 			mOptionsApplication.add(new ClickActionOption(this,
 					getString(R.string.options_app_backup_export),

@@ -1863,9 +1863,16 @@ public class CoolReader extends BaseActivity {
 			mBrowserFrame.setBrowserTitle(title);
 	}
 
-	public void setBrowserProgressStatus(boolean enable) {
+	public void setBrowserProgressStatus(final boolean enable) {
+		BackgroundThread.instance().executeGUI(() -> {
+			if (mBrowserFrame != null)
+				mBrowserFrame.setBrowserProgressStatus(enable);
+		});
+	}
+
+	public void updateBrowserOpdsActions(boolean showSearch, boolean showRefresh) {
 		if (mBrowserFrame != null)
-			mBrowserFrame.setBrowserProgressStatus(enable);
+			mBrowserFrame.setOpdsBarActions(showSearch, showRefresh);
 	}
 
 

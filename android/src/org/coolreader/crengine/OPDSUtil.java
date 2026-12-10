@@ -29,6 +29,7 @@ package org.coolreader.crengine;
 import android.annotation.SuppressLint;
 
 import org.coolreader.CoolReader;
+import org.coolreader.R;
 import org.coolreader.crengine.Engine.DelayedProgress;
 import org.xml.sax.Attributes;
 import org.xml.sax.SAXException;
@@ -42,24 +43,35 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.Authenticator;
+import java.net.ConnectException;
 import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.PasswordAuthentication;
 import java.net.Proxy;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.net.URLConnection;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.net.UnknownHostException;
 import java.security.MessageDigest;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.Stack;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.GZIPInputStream;
 
+import javax.net.ssl.SSLException;
 import javax.xml.parsers.SAXParser;
 import javax.xml.parsers.SAXParserFactory;
 
@@ -67,8 +79,10 @@ import javax.xml.parsers.SAXParserFactory;
 public class OPDSUtil {
 
 	public static final boolean EXTENDED_LOG = false; // set to false for production
-    public static final int CONNECT_TIMEOUT = 15000;
-    public static final int READ_TIMEOUT = 15000;
+    public static final int CONNECT_TIMEOUT = 8000;
+    public static final int READ_TIMEOUT = 10000;
+    public static final int BOOK_READ_TIMEOUT = 25000;
+    private static final ExecutorService OPDS_NET_EXECUTOR = Executors.newCachedThreadPool();
 	/*
 <?xml version="1.0" encoding="utf-8"?>
 <feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:relevance="http://a9.com/-/opensearch/extensions/relevance/1.0/" 
@@ -139,6 +153,7 @@ xml:base="http://lib.ololo.cc/opds/">
 		public LinkInfo alternateLink;
 		public LinkInfo nextLink;
 		public LinkInfo searchLink;
+		public LinkInfo openSearchDescriptionLink;
 	}
 	
 	public static String dirPath(String filePath) {
@@ -181,6 +196,13 @@ xml:base="http://lib.ololo.cc/opds/">
 		public boolean isValid() {
 			return href!=null && href.length()!=0;
 		}
+		public boolean isAcquisitionLink() {
+			if (!isValid())
+				return false;
+			if (getPriority() > 0)
+				return true;
+			return rel != null && rel.toLowerCase(Locale.ROOT).contains("acquisition");
+		}
 		public int getPriority() {
 			if ( type==null )
 				return 0;
@@ -211,7 +233,10 @@ xml:base="http://lib.ololo.cc/opds/">
 		public String summary="";
 		public LinkInfo link;
 		public ArrayList<LinkInfo> links = new ArrayList<LinkInfo>();
+		public ArrayList<LinkInfo> relatedLinks = new ArrayList<LinkInfo>();
 		public String icon;
+		public String coverImage;
+		public String language;
 		public ArrayList<String> categories = new ArrayList<String>(); 
 		public ArrayList<AuthorInfo> authors = new ArrayList<AuthorInfo>(); 
 		public LinkInfo getBestAcquisitionLink() {
@@ -246,6 +271,116 @@ xml:base="http://lib.ololo.cc/opds/">
 			}
 			java.util.Collections.sort(result, (a, b) -> Integer.compare(b.getPriority(), a.getPriority()));
 			return result;
+		}
+		public ArrayList<LinkInfo> getAllAcquisitionLinks() {
+			ArrayList<LinkInfo> result = new ArrayList<LinkInfo>();
+			for ( LinkInfo link : links ) {
+				if ( link.isAcquisitionLink() ) {
+					boolean duplicate = false;
+					for ( LinkInfo existing : result ) {
+						if ( existing.href != null && existing.href.equals(link.href) ) {
+							duplicate = true;
+							break;
+						}
+					}
+					if ( !duplicate )
+						result.add(link);
+				}
+			}
+			java.util.Collections.sort(result, (a, b) -> Integer.compare(b.getPriority(), a.getPriority()));
+			return result;
+		}
+		public boolean hasAnyAcquisitionLink() {
+			for ( LinkInfo link : links ) {
+				if ( link.isAcquisitionLink() )
+					return true;
+			}
+			return false;
+		}
+		public boolean hasSupportedAcquisitionLink() {
+			return getBestAcquisitionLink() != null;
+		}
+		public LinkInfo getPreferredAcquisitionLink(String preferredFormat) {
+			ArrayList<LinkInfo> all = getAcquisitionLinks();
+			if (all.isEmpty())
+				return null;
+			if (preferredFormat == null || preferredFormat.trim().isEmpty() || "ask".equalsIgnoreCase(preferredFormat))
+				return all.get(0);
+			String key = preferredFormat.trim().toLowerCase(Locale.ROOT);
+			for (LinkInfo link : all) {
+				DocumentFormat fmt = DocumentFormat.byMimeType(link.type);
+				if (fmt == null)
+					continue;
+				if ("fb2".equals(key) && fmt == DocumentFormat.FB2)
+					return link;
+				if ("fb3".equals(key) && fmt == DocumentFormat.FB3)
+					return link;
+				if ("epub".equals(key) && fmt == DocumentFormat.EPUB)
+					return link;
+				if ("mobi".equals(key) && fmt == DocumentFormat.PDB)
+					return link;
+				if ("rtf".equals(key) && fmt == DocumentFormat.RTF)
+					return link;
+				if ("txt".equals(key) && fmt == DocumentFormat.TXT)
+					return link;
+				if ("doc".equals(key) && (fmt == DocumentFormat.DOC || fmt == DocumentFormat.DOCX))
+					return link;
+			}
+			return all.get(0);
+		}
+		public static String formatOpdsAnnotation(String rawHtml) {
+			if (rawHtml == null || rawHtml.trim().isEmpty())
+				return "";
+			String text = rawHtml
+					.replace("\r\n", "\n")
+					.replace('\r', '\n')
+					.replaceAll("(?i)<br\\s*/?>", "\n")
+					.replaceAll("(?i)</(p|div|li|h[1-6])>", "\n\n")
+					.replaceAll("(?i)<li[^>]*>", "• ")
+					.replaceAll("<[^>]+>", " ")
+					.replace("&nbsp;", " ")
+					.replace("&#160;", " ")
+					.replace("&mdash;", "—")
+					.replace("&#8212;", "—")
+					.replace("&ndash;", "–")
+					.replace("&#8211;", "–")
+					.replace("&laquo;", "«")
+					.replace("&#171;", "«")
+					.replace("&raquo;", "»")
+					.replace("&#187;", "»")
+					.replace("&quot;", "\"")
+					.replace("&#39;", "'")
+					.replace("&apos;", "'")
+					.replace("&lt;", "<")
+					.replace("&gt;", ">")
+					.replace("&amp;", "&");
+			String[] lines = text.split("\n", -1);
+			StringBuilder sb = new StringBuilder(text.length());
+			int emptyRun = 0;
+			for (String line : lines) {
+				String cleanLine = line.replaceAll("[ \\t]+", " ").trim();
+				if (cleanLine.isEmpty()) {
+					emptyRun++;
+					if (sb.length() > 0 && emptyRun == 1) {
+						sb.append('\n');
+					}
+				} else {
+					emptyRun = 0;
+					if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') {
+						sb.append('\n');
+					} else if (sb.length() > 0 && sb.charAt(sb.length() - 1) == '\n'
+							&& sb.length() >= 2 && sb.charAt(sb.length() - 2) != '\n') {
+						// single newline between non-empty lines is preserved
+					}
+					sb.append(cleanLine).append('\n');
+				}
+			}
+			return sb.toString().trim();
+		}
+		public String getDescription() {
+			String cleanContent = formatOpdsAnnotation(content);
+			String cleanSummary = formatOpdsAnnotation(summary);
+			return cleanContent.length() >= cleanSummary.length() ? cleanContent : cleanSummary;
 		}
 		public String getAuthors() {
 			if ( authors.size()==0 )
@@ -359,9 +494,11 @@ xml:base="http://lib.ololo.cc/opds/">
 				} else if ( "subtitle".equals(currentElement) ) {
 					if ( !insideEntry )
 						docInfo.subtitle = s;
-				} else if ( "language".equals(currentElement) ) {
+				} else if ( "language".equals(currentElement) || "dc:language".equals(currentElement) || "dcterms:language".equals(currentElement) ) {
 					if ( !insideEntry )
 						docInfo.language = s;
+					else
+						entryInfo.language = s;
 				} else if ( insideEntryTitle ) {
 					entryInfo.title = entryInfo.title + raw;
 				}
@@ -431,8 +568,11 @@ xml:base="http://lib.ololo.cc/opds/">
 							entryInfo.links.add(link);
 							int priority = link.getPriority();
 							if ( link.type.startsWith("application/atom+xml") ) {
-								if (entryInfo.link == null || !entryInfo.link.type.startsWith("application/atom+xml"))
+								if ("related".equalsIgnoreCase(link.rel)) {
+									entryInfo.relatedLinks.add(link);
+								} else if (entryInfo.link == null || !entryInfo.link.type.startsWith("application/atom+xml")) {
 									entryInfo.link = link;
+								}
 							} else if ( link.type.startsWith("image/") &&
 									("http://opds-spec.org/image/thumbnail".equals(link.rel)
 									|| "http://opds-spec.org/thumbnail".equals(link.rel)
@@ -442,6 +582,7 @@ xml:base="http://lib.ololo.cc/opds/">
 									("http://opds-spec.org/image".equals(link.rel)
 									|| "http://opds-spec.org/cover".equals(link.rel)
 									|| "x-stanza-cover-image".equals(link.rel)) ) {
+								entryInfo.coverImage = link.href;
 								if (entryInfo.icon == null)
 									entryInfo.icon = link.href;
 							} else if (priority>0 && (entryInfo.link==null || entryInfo.link.getPriority()<priority)) {
@@ -455,8 +596,12 @@ xml:base="http://lib.ololo.cc/opds/">
 							docInfo.alternateLink = link;
 						else if ( "next".equals(link.rel) )
 							docInfo.nextLink = link;
-						else if ( "search".equals(link.rel) && link.type != null && link.type.startsWith("application/atom+xml") )
-							docInfo.searchLink = link;
+						else if ( "search".equals(link.rel) && link.type != null ) {
+							if ( link.type.startsWith("application/atom+xml") )
+								docInfo.searchLink = link;
+							else if ( link.type.toLowerCase(Locale.ROOT).startsWith("application/opensearchdescription+xml") )
+								docInfo.openSearchDescriptionLink = link;
+						}
 					}
 				}
 			} else if ( "author".equals(localName) ) {
@@ -487,7 +632,7 @@ xml:base="http://lib.ololo.cc/opds/">
 					entryInfo.summary = entryInfo.summary.trim();
 				if (entryInfo.content != null)
 					entryInfo.content = entryInfo.content.trim();
-				if ( entryInfo.link!=null || entryInfo.getBestAcquisitionLink()!=null ) {
+				if ( entryInfo.link!=null || entryInfo.hasAnyAcquisitionLink() ) {
 					entries.add(entryInfo);
 				}
 				insideEntry = false;
@@ -521,11 +666,15 @@ xml:base="http://lib.ololo.cc/opds/">
 		final private String referer;
 		final private String defaultFileName;
 		final private DownloadCallback callback;
+		final private boolean bypassCache;
 		private String progressMessage = "Dowloading...";
 		private HttpURLConnection connection;
 		private DelayedProgress delayedProgress;
 		OPDSHandler handler;
 		public DownloadTask(CoolReader coolReader, URL url, String defaultFileName, String expectedType, String referer, DownloadCallback callback, String username, String password) {
+			this(coolReader, url, defaultFileName, expectedType, referer, callback, username, password, false);
+		}
+		public DownloadTask(CoolReader coolReader, URL url, String defaultFileName, String expectedType, String referer, DownloadCallback callback, String username, String password, boolean bypassCache) {
 			this.url = url;
 			this.coolReader = coolReader;
 			this.callback = callback; 
@@ -534,20 +683,47 @@ xml:base="http://lib.ololo.cc/opds/">
 			this.defaultFileName = defaultFileName;
 			this.username = username;
 			this.password = password;
+			this.bypassCache = bypassCache;
 			L.d("Created DownloadTask for " + url);
 		}
-		private void setProgressMessage( String url, int totalSize ) {
-			progressMessage = coolReader.getString(org.coolreader.R.string.progress_downloading) + " " + url;
-			if ( totalSize>0 )
-				progressMessage = progressMessage + " (" + totalSize + ")";
+		private void setProgressMessage( String urlStr, int totalSize ) {
+			String hostLabel = urlStr;
+			try {
+				String h = new URL(urlStr).getHost();
+				if (h != null && !h.isEmpty())
+					hostLabel = h;
+			} catch (Exception ignored) {
+			}
+			if (totalSize > 0) {
+				progressMessage = coolReader.getString(R.string.opds_status_downloading_sized,
+						formatByteSize(0), formatByteSize(totalSize));
+			} else {
+				progressMessage = coolReader.getString(R.string.opds_status_connecting, hostLabel);
+			}
 		}
-		// call in GUI thread only!
+		private void updateStageProgress(int progressVal, String msg) {
+			if (cancelled || currentTask != this)
+				return;
+			if (delayedProgress != null)
+				delayedProgress.cancel();
+			progressMessage = msg;
+			progressShown = true;
+			if (Services.getEngine() != null)
+				Services.getEngine().showProgress(progressVal, msg, () -> cancel());
+		}
 		private void hideProgress() {
-			if ( progressShown && Services.getEngine() != null)
-				Services.getEngine().hideProgress();
+			progressShown = false;
 			if ( delayedProgress != null ) {
 				delayedProgress.cancel();
 				delayedProgress.hide();
+			}
+			if (currentTask == this) {
+				if (coolReader != null) {
+					BackgroundThread.instance().executeGUI(() -> coolReader.setBrowserProgressStatus(false));
+				}
+				if ( Services.getEngine() != null ) {
+					Services.getEngine().hideProgress();
+				}
 			}
 		}
 		private void onError(final String msg) {
@@ -678,10 +854,16 @@ xml:base="http://lib.ololo.cc/opds/">
 			fileName = Utils.transcribeFileName( fileName );
 			if ( fmt!=null ) {
 				if ( fmt==DocumentFormat.FB2 && isZip )
-					ext = ".fb2.zip";
+					ext = "fb2.zip";
 				else
 					ext = fmt.getExtensions()[0].substring(1);
+			} else {
+				String mimeExt = extensionFromMimeType(type);
+				if (mimeExt != null && !mimeExt.isEmpty())
+					ext = mimeExt;
 			}
+			if (ext == null || ext.isEmpty())
+				ext = "bin";
 			for (int i=0; i<1000; i++ ) {
 				String fn = fileName + (i==0 ? "" : "(" + i + ")") + "." + ext; 
 				File f = new File(outDir, fn);
@@ -693,7 +875,8 @@ xml:base="http://lib.ololo.cc/opds/">
 		private void downloadBook( final String type, final String url, InputStream is, int contentLength, final String fileName, final boolean isZip ) throws Exception {
 			L.d("Download requested: " + type + " " + url + " " + contentLength);
 			DocumentFormat fmt = DocumentFormat.byMimeType(type);
-			if ( fmt==null ) {
+			String fallbackExt = extensionFromMimeType(type);
+			if ( fmt==null && fallbackExt==null ) {
 				L.d("Download: unknown type " + type);
 				throw new Exception("Unknown file type " + type);
 			}
@@ -832,13 +1015,16 @@ xml:base="http://lib.ololo.cc/opds/">
 			boolean itemsLoadedPartially = false;
 			boolean loadNext = false;
 			HashSet<String> visited = new HashSet<String>();
+			if (coolReader != null) {
+				BackgroundThread.instance().executeGUI(() -> coolReader.setBrowserProgressStatus(true));
+			}
 
 			do {
 				try {
 					setProgressMessage( url.toString(), -1 );
 					visited.add(url.toString());
 					long startTimeStamp = System.currentTimeMillis();
-					boolean useCache = (expectedType == null) && (username == null || username.length() == 0);
+					boolean useCache = (expectedType == null || isXmlFeedContentType(expectedType)) && (username == null || username.length() == 0);
 					File cacheBodyFile = null;
 					File cacheMetaFile = null;
 					CacheMeta cachedMeta = null;
@@ -847,7 +1033,7 @@ xml:base="http://lib.ololo.cc/opds/">
 						File cacheDir = getOpdsCacheDir();
 						cacheBodyFile = new File(cacheDir, key + ".body");
 						cacheMetaFile = new File(cacheDir, key + ".meta");
-						if (cacheBodyFile.exists()) {
+						if (!bypassCache && cacheBodyFile.exists()) {
 							cachedMeta = readCacheMeta(cacheMetaFile);
 							if (cachedMeta != null && (startTimeStamp - cachedMeta.timestamp) < OPDS_CACHE_TTL_MS) {
 								try (FileInputStream fis = new FileInputStream(cacheBodyFile)) {
@@ -856,14 +1042,7 @@ xml:base="http://lib.ololo.cc/opds/">
 										delayedProgress.cancel();
 									parseFeed(new ByteArrayInputStream(cachedBytes));
 									itemsLoadedPartially = true;
-									if (handler.docInfo.nextLink != null && handler.docInfo.nextLink.type != null
-											&& handler.docInfo.nextLink.type.startsWith("application/atom+xml;profile=opds-catalog")
-											&& handler.entries.size() < MAX_OPDS_ITEMS) {
-										url = new URL(handler.docInfo.nextLink.href);
-										loadNext = !visited.contains(url.toString());
-									} else {
-										loadNext = false;
-									}
+									loadNext = false;
 									partialDownloadCompleted = true;
 									continue;
 								} catch (Exception cacheEx) {
@@ -875,7 +1054,7 @@ xml:base="http://lib.ololo.cc/opds/">
 					if (!partialDownloadCompleted) {
 						if (delayedProgress != null)
 							delayedProgress.cancel();
-						delayedProgress = Services.getEngine().showProgressDelayed(0, progressMessage, PROGRESS_DELAY_MILLIS, () -> cancel());
+						delayedProgress = Services.getEngine().showProgressDelayed(-1, progressMessage, PROGRESS_DELAY_MILLIS, () -> cancel());
 					}
 					URL newURL = url;
 					boolean useOrobotProxy = false;
@@ -905,10 +1084,12 @@ xml:base="http://lib.ololo.cc/opds/">
 					}
 					connection = (HttpURLConnection)conn;
 		            connection.setRequestProperty("User-Agent", "CoolReader/3(Android)");
+		            if (expectedType == null || isXmlFeedContentType(expectedType))
+		            	connection.setRequestProperty("Accept-Encoding", "gzip");
 		            if ( referer!=null )
 		            	connection.setRequestProperty("Referer", referer);
 		            connection.setInstanceFollowRedirects(false);
-		            if (cachedMeta != null && cacheBodyFile != null && cacheBodyFile.exists()) {
+		            if (!bypassCache && cachedMeta != null && cacheBodyFile != null && cacheBodyFile.exists()) {
 		            	if (cachedMeta.etag != null && cachedMeta.etag.length() > 0)
 		            		connection.setRequestProperty("If-None-Match", cachedMeta.etag);
 		            	if (cachedMeta.lastModified != null && cachedMeta.lastModified.length() > 0)
@@ -925,20 +1106,23 @@ xml:base="http://lib.ololo.cc/opds/">
 		            
 		            connection.setAllowUserInteraction(false);
 		            connection.setConnectTimeout(CONNECT_TIMEOUT);
-		            connection.setReadTimeout(READ_TIMEOUT);
+		            boolean isFeedRequest = (expectedType == null || isXmlFeedContentType(expectedType));
+		            connection.setReadTimeout(isFeedRequest ? READ_TIMEOUT : BOOK_READ_TIMEOUT);
 		            connection.setDoInput(true);
-		            String fileName = null;
-		            String disp = connection.getHeaderField("Content-Disposition");
-		            if ( disp!=null ) {
-		            	int p = disp.indexOf("filename=");
-		            	if ( p>0 ) {
-		            		fileName = disp.substring(p + 9);
-		            	}
-		            }
 		            
 		            int response = -1;
 					
 					response = connection.getResponseCode();
+					String fileName = null;
+					if (response == HttpURLConnection.HTTP_OK) {
+						String disp = connection.getHeaderField("Content-Disposition");
+						if (disp != null) {
+							int p = disp.indexOf("filename=");
+							if (p > 0) {
+								fileName = disp.substring(p + 9);
+							}
+						}
+					}
 					if (EXTENDED_LOG) L.d("Response: " + response);
 					if ( response == HttpURLConnection.HTTP_NOT_MODIFIED && cachedMeta != null && cacheBodyFile != null && cacheBodyFile.exists() ) {
 						cachedMeta.timestamp = System.currentTimeMillis();
@@ -949,14 +1133,7 @@ xml:base="http://lib.ololo.cc/opds/">
 								delayedProgress.cancel();
 							parseFeed(new ByteArrayInputStream(cachedBytes));
 							itemsLoadedPartially = true;
-							if (handler.docInfo.nextLink != null && handler.docInfo.nextLink.type != null
-									&& handler.docInfo.nextLink.type.startsWith("application/atom+xml;profile=opds-catalog")
-									&& handler.entries.size() < MAX_OPDS_ITEMS) {
-								url = new URL(handler.docInfo.nextLink.href);
-								loadNext = !visited.contains(url.toString());
-							} else {
-								loadNext = false;
-							}
+							loadNext = false;
 							partialDownloadCompleted = true;
 							continue;
 						}
@@ -975,10 +1152,13 @@ xml:base="http://lib.ololo.cc/opds/">
 						}
 						loadNext = true;
 						L.d("Response " + response + ": redirect to " + url);
+						if (progressShown && url.getHost() != null) {
+							updateStageProgress(-1, coolReader.getString(R.string.opds_status_redirecting, url.getHost()));
+						}
 						continue;
 					}
 					if ( response != 200 ) {
-						onError("Error " + response);
+						onError(formatErrorMessage(coolReader, response, null));
 						return;
 					}
 					
@@ -993,6 +1173,11 @@ xml:base="http://lib.ololo.cc/opds/">
 					if (EXTENDED_LOG) L.d("Entity content encoding: " + contentEncoding);
 					setProgressMessage( url.toString(), contentLen );
 					InputStream is = connection.getInputStream();
+					boolean isGzipEncoded = "gzip".equalsIgnoreCase(contentEncoding);
+					if (isGzipEncoded) {
+						is = new GZIPInputStream(is);
+						contentLen = -1;
+					}
 					if (delayedProgress != null)
 						delayedProgress.cancel();
 					is = new ProgressInputStream(is, startTimeStamp, progressMessage, contentLen, 80);
@@ -1010,6 +1195,9 @@ xml:base="http://lib.ololo.cc/opds/">
 					if ( isXmlFeedContentType(contentType) ) {
 						if (EXTENDED_LOG) L.d("Parsing feed");
 						byte[] feedBytes = readAllBytes(is);
+						if (progressShown) {
+							updateStageProgress(-1, coolReader.getString(R.string.opds_status_parsing));
+						}
 						if (useCache && cacheBodyFile != null && cacheMetaFile != null) {
 							CacheMeta newMeta = new CacheMeta();
 							newMeta.timestamp = System.currentTimeMillis();
@@ -1020,18 +1208,7 @@ xml:base="http://lib.ololo.cc/opds/">
 						}
 						parseFeed(new ByteArrayInputStream(feedBytes));
 						itemsLoadedPartially = true;
-						if (handler.docInfo.nextLink!=null && handler.docInfo.nextLink.type != null && handler.docInfo.nextLink.type.startsWith("application/atom+xml;profile=opds-catalog")) {
-							if (handler.entries.size() < MAX_OPDS_ITEMS) {
-								url = new URL(handler.docInfo.nextLink.href);
-								loadNext = !visited.contains(url.toString());
-								L.d("continue with next part: " + url);
-							} else {
-								L.d("max item count reached: " + handler.entries.size());
-								loadNext = false;
-							}
-						} else {
-							loadNext = false;
-						}
+						loadNext = false;
 							
 					} else {
 						if ( fileName==null )
@@ -1046,7 +1223,7 @@ xml:base="http://lib.ololo.cc/opds/">
 					L.e("Exception while trying to open URI " + url.toString(), e);
 					hideProgress();
 					if (!cancelled)
-						onError("Error occured while reading OPDS catalog");
+						onError(formatErrorMessage(coolReader, -1, e));
 					break;
 				} finally {
 					if ( connection!=null )
@@ -1085,11 +1262,12 @@ xml:base="http://lib.ololo.cc/opds/">
 		}
 
 		public void run() {
-			BackgroundThread.instance().postBackground(() -> {
+			OPDS_NET_EXECUTOR.submit(() -> {
 				try {
 					runInternal();
 				} catch ( Exception e ) {
 					L.e("exception while opening OPDS", e);
+					hideProgress();
 				}
 			});
 		}
@@ -1099,11 +1277,14 @@ xml:base="http://lib.ololo.cc/opds/">
 				L.d("cancelling current download task");
 				cancelled = true;
 				hideProgress();
-				if (connection != null) {
-					try {
-						connection.disconnect();
-					} catch (Exception ignored) {
-					}
+				final HttpURLConnection connToClose = connection;
+				if (connToClose != null) {
+					OPDS_NET_EXECUTOR.submit(() -> {
+						try {
+							connToClose.disconnect();
+						} catch (Exception ignored) {
+						}
+					});
 				}
 			}
 		}
@@ -1116,7 +1297,7 @@ xml:base="http://lib.ololo.cc/opds/">
 	
 		public class ProgressInputStream extends InputStream {
 
-			private static final int TIMEOUT = 1500;  
+			private static final int TIMEOUT = 250;  
 			
 			private final InputStream sourceStream;
 			private final int totalSize;
@@ -1140,14 +1321,22 @@ xml:base="http://lib.ololo.cc/opds/">
 				long delay = ts - lastUpdate;
 				if ( delay > TIMEOUT ) {
 					lastUpdate = ts;
-					int percent = 0;
+					int percent = -1;
 					if ( totalSize>0 ) {
-						percent = bytesRead * 100 / totalSize * 100;
+						percent = (int) Math.min(9999L, (long) bytesRead * 10000L / totalSize);
 					}
-					if ( !partialDownloadCompleted && (!progressShown || percent!=lastPercent) && (progressShown || percent<maxPercentToStartShowingProgress || delay > TIMEOUT*2 ) ) {
-						Services.getEngine().showProgress(percent, progressMessage, () -> cancel());
+					if ( !partialDownloadCompleted && (!progressShown || totalSize <= 0 || percent!=lastPercent)
+							&& (progressShown || percent < 0 || percent<maxPercentToStartShowingProgress || delay > TIMEOUT*2 ) ) {
+						String liveMsg;
+						if (totalSize > 0) {
+							liveMsg = coolReader.getString(R.string.opds_status_downloading_sized,
+									formatByteSize(bytesRead), formatByteSize(totalSize));
+						} else {
+							liveMsg = coolReader.getString(R.string.opds_status_downloading_bytes,
+									formatByteSize(bytesRead));
+						}
+						updateStageProgress(percent, liveMsg);
 						lastPercent = percent;
-						progressShown = true;
 					}
 				}
 					
@@ -1181,12 +1370,16 @@ xml:base="http://lib.ololo.cc/opds/">
 		}
 		
 	}
-	private static DownloadTask currentTask;
+	private static volatile DownloadTask currentTask;
 	public static DownloadTask create(CoolReader coolReader, URL uri, String defaultFileName, String expectedType, String referer, DownloadCallback callback, String username, String password) {
-		if (currentTask != null)
-			currentTask.cancel();
-		final DownloadTask task = new DownloadTask(coolReader, uri, defaultFileName, expectedType, referer, callback, username, password);
+		return create(coolReader, uri, defaultFileName, expectedType, referer, callback, username, password, false);
+	}
+	public static DownloadTask create(CoolReader coolReader, URL uri, String defaultFileName, String expectedType, String referer, DownloadCallback callback, String username, String password, boolean bypassCache) {
+		final DownloadTask prevTask = currentTask;
+		final DownloadTask task = new DownloadTask(coolReader, uri, defaultFileName, expectedType, referer, callback, username, password, bypassCache);
 		currentTask = task;
+		if (prevTask != null)
+			prevTask.cancel();
 		return task;
 	}
 
@@ -1209,9 +1402,264 @@ xml:base="http://lib.ololo.cc/opds/">
 		void onCoverLoaded(byte[] data);
 	}
 
-	private static final ExecutorService COVER_EXECUTOR = Executors.newFixedThreadPool(2);
+	public interface RequestGuard {
+		boolean isValid();
+	}
+
+	public interface OpenSearchCallback {
+		void onResolved(String searchTemplate);
+	}
+
+	public interface CatalogProbeCallback {
+		void onResult(boolean success, String catalogTitle, String errorMessage);
+	}
+
+	static int classifyErrorStringRes(int httpCode, Throwable error) {
+		if (httpCode == HttpURLConnection.HTTP_UNAUTHORIZED || httpCode == HttpURLConnection.HTTP_FORBIDDEN)
+			return R.string.opds_error_auth;
+		if (httpCode == HttpURLConnection.HTTP_NOT_FOUND)
+			return R.string.opds_error_not_found;
+		if (httpCode == 429)
+			return R.string.opds_error_rate_limit;
+		if (httpCode >= 500 && httpCode < 600)
+			return R.string.opds_error_server;
+		if (error != null) {
+			if (error instanceof SocketTimeoutException)
+				return R.string.opds_error_timeout;
+			if (error instanceof SSLException)
+				return R.string.opds_error_ssl;
+			if (error instanceof UnknownHostException || error instanceof ConnectException)
+				return R.string.opds_error_network;
+		}
+		return R.string.opds_error_generic;
+	}
+
+	static String formatErrorMessage(CoolReader activity, int httpCode, Throwable error) {
+		int resId = classifyErrorStringRes(httpCode, error);
+		if (activity == null) {
+			if (httpCode > 0)
+				return "HTTP " + httpCode;
+			return error != null && error.getMessage() != null ? error.getMessage() : "Error";
+		}
+		if (resId == R.string.opds_error_auth || resId == R.string.opds_error_server) {
+			return activity.getString(resId, httpCode);
+		}
+		if (resId == R.string.opds_error_generic) {
+			String detail;
+			if (httpCode > 0) {
+				detail = "HTTP " + httpCode;
+			} else if (error != null && error.getMessage() != null && !error.getMessage().trim().isEmpty()) {
+				detail = error.getMessage();
+			} else if (error != null) {
+				detail = error.getClass().getSimpleName();
+			} else {
+				detail = "Unknown";
+			}
+			return activity.getString(resId, detail);
+		}
+		return activity.getString(resId);
+	}
+
+	private static HttpURLConnection openConnectionForUrl(URL url, String referer, String username, String password, boolean acceptGzip) throws IOException {
+		boolean useOrobot = (url.getHost() != null && url.getHost().endsWith(".onion"))
+				|| url.toString().startsWith("orobot://") || url.toString().startsWith("orobots://");
+		URL target = url;
+		if (url.toString().startsWith("orobot://"))
+			target = new URL("http://" + url.toString().substring(9));
+		else if (url.toString().startsWith("orobots://"))
+			target = new URL("https://" + url.toString().substring(10));
+		Proxy proxy = useOrobot ? new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", 8118)) : null;
+		URLConnection raw = proxy == null ? target.openConnection() : target.openConnection(proxy);
+		if (!(raw instanceof HttpURLConnection))
+			return null;
+		HttpURLConnection conn = (HttpURLConnection) raw;
+		conn.setInstanceFollowRedirects(false);
+		conn.setRequestProperty("User-Agent", "CoolReader/3(Android)");
+		if (acceptGzip)
+			conn.setRequestProperty("Accept-Encoding", "gzip");
+		if (referer != null)
+			conn.setRequestProperty("Referer", referer);
+		if (username != null && !username.isEmpty() && password != null && !password.isEmpty())
+			conn.setRequestProperty("Authorization", "Basic " + DownloadTask.encodePassword(username, password));
+		conn.setConnectTimeout(CONNECT_TIMEOUT);
+		conn.setReadTimeout(READ_TIMEOUT);
+		return conn;
+	}
+
+	private static InputStream openBodyStream(HttpURLConnection conn) throws IOException {
+		InputStream is = conn.getInputStream();
+		if ("gzip".equalsIgnoreCase(conn.getContentEncoding()))
+			return new GZIPInputStream(is);
+		return is;
+	}
+
+	static String extractOpenSearchTemplate(InputStream xmlStream, final URL baseUrl) throws Exception {
+		if (xmlStream == null)
+			return null;
+		final String[] atomTemplate = new String[1];
+		final String[] fallbackTemplate = new String[1];
+		SAXParserFactory spf = SAXParserFactory.newInstance();
+		spf.setValidating(false);
+		SAXParser sp = spf.newSAXParser();
+		sp.parse(xmlStream, new DefaultHandler() {
+			@Override
+			public void startElement(String uri, String localName, String qName, Attributes attributes) {
+				String tag = (qName != null && !qName.isEmpty()) ? qName : localName;
+				int colon = tag != null ? tag.indexOf(':') : -1;
+				if (colon >= 0)
+					tag = tag.substring(colon + 1);
+				if ("Url".equalsIgnoreCase(tag)) {
+					String template = attributes.getValue("template");
+					if (template == null || template.trim().isEmpty())
+						return;
+					String resolved = LinkInfo.convertHref(baseUrl, template.trim());
+					String type = attributes.getValue("type");
+					if (type != null && type.toLowerCase(Locale.ROOT).startsWith("application/atom+xml")) {
+						if (atomTemplate[0] == null)
+							atomTemplate[0] = resolved;
+					} else if (fallbackTemplate[0] == null) {
+						fallbackTemplate[0] = resolved;
+					}
+				}
+			}
+		});
+		return atomTemplate[0] != null ? atomTemplate[0] : fallbackTemplate[0];
+	}
+
+	public static void resolveOpenSearchTemplateAsync(final CoolReader activity, final String descriptorUrl,
+			final String username, final String password, final OpenSearchCallback callback) {
+		if (callback == null)
+			return;
+		if (descriptorUrl == null || descriptorUrl.trim().isEmpty()) {
+			BackgroundThread.instance().executeGUI(() -> callback.onResolved(null));
+			return;
+		}
+		OPDS_NET_EXECUTOR.submit(() -> {
+			String resolved = null;
+			HttpURLConnection conn = null;
+			try {
+				URL url = new URL(descriptorUrl);
+				for (int redirects = 0; redirects < 5; redirects++) {
+					conn = openConnectionForUrl(url, null, username, password, true);
+					if (conn == null)
+						break;
+					int code = conn.getResponseCode();
+					if (code == HttpURLConnection.HTTP_MOVED_PERM || code == HttpURLConnection.HTTP_MOVED_TEMP
+							|| code == HttpURLConnection.HTTP_SEE_OTHER || code == 307 || code == 308) {
+						String loc = conn.getHeaderField("Location");
+						conn.disconnect();
+						conn = null;
+						if (loc == null)
+							break;
+						url = new URL(url, loc);
+						continue;
+					}
+					if (code == HttpURLConnection.HTTP_OK) {
+						try (InputStream is = openBodyStream(conn)) {
+							resolved = extractOpenSearchTemplate(is, url);
+						}
+					}
+					break;
+				}
+			} catch (Exception e) {
+				L.d("Failed to resolve OpenSearch descriptor " + descriptorUrl + ": " + e.getMessage());
+			} finally {
+				if (conn != null)
+					conn.disconnect();
+			}
+			final String finalTemplate = resolved;
+			BackgroundThread.instance().executeGUI(() -> callback.onResolved(finalTemplate));
+		});
+	}
+
+	public static String normalizeCatalogUrl(String rawUrl) {
+		if (rawUrl == null)
+			return null;
+		String s = rawUrl.trim();
+		if (s.isEmpty())
+			return null;
+		String lower = s.toLowerCase(Locale.ROOT);
+		if (!lower.startsWith("http://") && !lower.startsWith("https://")
+				&& !lower.startsWith("orobot://") && !lower.startsWith("orobots://")) {
+			s = "https://" + s;
+			lower = s.toLowerCase(Locale.ROOT);
+		}
+		String parseTarget = s;
+		if (lower.startsWith("orobot://"))
+			parseTarget = "http://" + s.substring(9);
+		else if (lower.startsWith("orobots://"))
+			parseTarget = "https://" + s.substring(10);
+		try {
+			URL parsed = new URL(parseTarget);
+			String host = parsed.getHost();
+			if (host == null || host.trim().isEmpty())
+				return null;
+			return s;
+		} catch (Exception e) {
+			return null;
+		}
+	}
+
+	public static void probeCatalogAsync(final CoolReader activity, final String urlStr,
+			final String username, final String password, final CatalogProbeCallback callback) {
+		if (callback == null)
+			return;
+		OPDS_NET_EXECUTOR.submit(() -> {
+			HttpURLConnection conn = null;
+			try {
+				URL url = new URL(urlStr);
+				for (int redirects = 0; redirects < 5; redirects++) {
+					conn = openConnectionForUrl(url, null, username, password, true);
+					if (conn == null) {
+						BackgroundThread.instance().executeGUI(() -> callback.onResult(false, null, formatErrorMessage(activity, -1, null)));
+						return;
+					}
+					int code = conn.getResponseCode();
+					if (code == HttpURLConnection.HTTP_MOVED_PERM || code == HttpURLConnection.HTTP_MOVED_TEMP
+							|| code == HttpURLConnection.HTTP_SEE_OTHER || code == 307 || code == 308) {
+						String loc = conn.getHeaderField("Location");
+						conn.disconnect();
+						conn = null;
+						if (loc == null) {
+							BackgroundThread.instance().executeGUI(() -> callback.onResult(false, null, formatErrorMessage(activity, code, null)));
+							return;
+						}
+						url = new URL(url, loc);
+						continue;
+					}
+					if (code != HttpURLConnection.HTTP_OK) {
+						final int errCode = code;
+						BackgroundThread.instance().executeGUI(() -> callback.onResult(false, null, formatErrorMessage(activity, errCode, null)));
+						return;
+					}
+					try (InputStream is = openBodyStream(conn)) {
+						byte[] body = readAllBytes(is, 1024 * 1024);
+						OPDSHandler probeHandler = new OPDSHandler(url);
+						SAXParserFactory spf = SAXParserFactory.newInstance();
+						spf.setValidating(false);
+						SAXParser sp = spf.newSAXParser();
+						sp.parse(new ByteArrayInputStream(body), probeHandler);
+						final String title = probeHandler.docInfo.title != null ? probeHandler.docInfo.title.trim() : null;
+						BackgroundThread.instance().executeGUI(() -> callback.onResult(true, title, null));
+						return;
+					}
+				}
+				BackgroundThread.instance().executeGUI(() -> callback.onResult(false, null, formatErrorMessage(activity, -1, null)));
+			} catch (Exception e) {
+				final String err = formatErrorMessage(activity, -1, e);
+				BackgroundThread.instance().executeGUI(() -> callback.onResult(false, null, err));
+			} finally {
+				if (conn != null)
+					conn.disconnect();
+			}
+		});
+	}
+
+	private static final ExecutorService COVER_EXECUTOR = Executors.newFixedThreadPool(3);
 	private static final int MAX_COVER_BYTES = 2 * 1024 * 1024;
 	private static final long COVER_CACHE_TTL_MS = 24 * 60 * 60 * 1000L; // 24 hours
+	static final long MAX_OPDS_CACHE_BYTES = 40L * 1024 * 1024; // 40 MB
+	private static final AtomicInteger sCacheWriteCounter = new AtomicInteger(0);
 
 	private static File getOpdsCacheDir(CoolReader coolReader) {
 		File dir = new File(coolReader.getCacheDir(), "opds");
@@ -1253,6 +1701,41 @@ xml:base="http://lib.ololo.cc/opds/">
 		}
 	}
 
+	static void trimCacheDir(File cacheDir, long maxBytes) {
+		if (cacheDir == null || !cacheDir.isDirectory() || maxBytes <= 0)
+			return;
+		File[] bodyFiles = cacheDir.listFiles((dir, name) -> name.endsWith(".body"));
+		if (bodyFiles == null || bodyFiles.length == 0)
+			return;
+		long totalSize = 0;
+		for (File f : bodyFiles) {
+			totalSize += f.length();
+		}
+		if (totalSize <= maxBytes)
+			return;
+		Arrays.sort(bodyFiles, new Comparator<File>() {
+			@Override
+			public int compare(File a, File b) {
+				return Long.compare(a.lastModified(), b.lastModified());
+			}
+		});
+		long targetBytes = (long) (maxBytes * 0.8);
+		for (File f : bodyFiles) {
+			if (totalSize <= targetBytes)
+				break;
+			long len = f.length();
+			if (f.delete()) {
+				totalSize -= len;
+			}
+			String name = f.getName();
+			if (name.endsWith(".body")) {
+				File meta = new File(cacheDir, name.substring(0, name.length() - 5) + ".meta");
+				if (meta.exists())
+					meta.delete();
+			}
+		}
+	}
+
 	static void writeCacheEntry(File bodyFile, File metaFile, byte[] data, DownloadTask.CacheMeta meta) {
 		try (FileOutputStream fos = new FileOutputStream(bodyFile)) {
 			fos.write(data);
@@ -1261,6 +1744,12 @@ xml:base="http://lib.ololo.cc/opds/">
 			return;
 		}
 		writeCacheMeta(metaFile, meta);
+		if (sCacheWriteCounter.incrementAndGet() % 20 == 0) {
+			try {
+				trimCacheDir(bodyFile.getParentFile(), MAX_OPDS_CACHE_BYTES);
+			} catch (Exception ignored) {
+			}
+		}
 	}
 
 	private static void writeCacheMeta(File metaFile, DownloadTask.CacheMeta meta) {
@@ -1284,9 +1773,18 @@ xml:base="http://lib.ololo.cc/opds/">
 	 */
 	public static void fetchCoverAsync(final CoolReader coolReader, final String coverUrl, final String referer,
 			final String username, final String password, final CoverCallback callback) {
+		fetchCoverAsync(coolReader, coverUrl, referer, username, password, null, callback);
+	}
+
+	public static void fetchCoverAsync(final CoolReader coolReader, final String coverUrl, final String referer,
+			final String username, final String password, final RequestGuard guard, final CoverCallback callback) {
 		if (coolReader == null || coverUrl == null || coverUrl.trim().isEmpty() || callback == null)
 			return;
+		if (guard != null && !guard.isValid())
+			return;
 		COVER_EXECUTOR.submit(() -> {
+			if (guard != null && !guard.isValid())
+				return;
 			HttpURLConnection conn = null;
 			try {
 				String key = DownloadTask.sha1Hex("cover:" + coverUrl);
@@ -1298,38 +1796,26 @@ xml:base="http://lib.ololo.cc/opds/">
 				if (meta != null && bodyFile.exists() && (now - meta.timestamp) < COVER_CACHE_TTL_MS) {
 					try (FileInputStream fis = new FileInputStream(bodyFile)) {
 						final byte[] cached = readAllBytes(fis, MAX_COVER_BYTES);
-						BackgroundThread.instance().executeGUI(() -> callback.onCoverLoaded(cached));
+						BackgroundThread.instance().executeGUI(() -> {
+							if (guard == null || guard.isValid())
+								callback.onCoverLoaded(cached);
+						});
 						return;
 					}
 				}
 				URL url = new URL(coverUrl);
 				for (int redirects = 0; redirects < 5; redirects++) {
-					boolean useOrobot = (url.getHost() != null && url.getHost().endsWith(".onion"))
-							|| url.toString().startsWith("orobot://") || url.toString().startsWith("orobots://");
-					URL target = url;
-					if (url.toString().startsWith("orobot://"))
-						target = new URL("http://" + url.toString().substring(9));
-					else if (url.toString().startsWith("orobots://"))
-						target = new URL("https://" + url.toString().substring(10));
-					Proxy proxy = useOrobot ? new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", 8118)) : null;
-					URLConnection raw = proxy == null ? target.openConnection() : target.openConnection(proxy);
-					if (!(raw instanceof HttpURLConnection))
+					if (guard != null && !guard.isValid())
 						return;
-					conn = (HttpURLConnection) raw;
-					conn.setInstanceFollowRedirects(false);
-					conn.setRequestProperty("User-Agent", "CoolReader/3(Android)");
-					if (referer != null)
-						conn.setRequestProperty("Referer", referer);
-					if (username != null && !username.isEmpty() && password != null && !password.isEmpty())
-						conn.setRequestProperty("Authorization", "Basic " + DownloadTask.encodePassword(username, password));
+					conn = openConnectionForUrl(url, referer, username, password, false);
+					if (conn == null)
+						return;
 					if (meta != null && bodyFile.exists()) {
 						if (meta.etag != null && !meta.etag.isEmpty())
 							conn.setRequestProperty("If-None-Match", meta.etag);
 						if (meta.lastModified != null && !meta.lastModified.isEmpty())
 							conn.setRequestProperty("If-Modified-Since", meta.lastModified);
 					}
-					conn.setConnectTimeout(CONNECT_TIMEOUT);
-					conn.setReadTimeout(READ_TIMEOUT);
 					int code = conn.getResponseCode();
 					if (code == HttpURLConnection.HTTP_MOVED_PERM || code == HttpURLConnection.HTTP_MOVED_TEMP
 							|| code == HttpURLConnection.HTTP_SEE_OTHER || code == 307 || code == 308) {
@@ -1338,7 +1824,7 @@ xml:base="http://lib.ololo.cc/opds/">
 						conn = null;
 						if (loc == null)
 							return;
-						url = new URL(target, loc);
+						url = new URL(url, loc);
 						continue;
 					}
 					if (code == HttpURLConnection.HTTP_NOT_MODIFIED && bodyFile.exists()) {
@@ -1346,7 +1832,10 @@ xml:base="http://lib.ololo.cc/opds/">
 						writeCacheMeta(metaFile, meta);
 						try (FileInputStream fis = new FileInputStream(bodyFile)) {
 							final byte[] cached = readAllBytes(fis, MAX_COVER_BYTES);
-							BackgroundThread.instance().executeGUI(() -> callback.onCoverLoaded(cached));
+							BackgroundThread.instance().executeGUI(() -> {
+								if (guard == null || guard.isValid())
+									callback.onCoverLoaded(cached);
+							});
 							return;
 						}
 					}
@@ -1360,7 +1849,10 @@ xml:base="http://lib.ololo.cc/opds/">
 						newMeta.lastModified = conn.getHeaderField("Last-Modified");
 						newMeta.contentType = conn.getContentType();
 						writeCacheEntry(bodyFile, metaFile, data, newMeta);
-						BackgroundThread.instance().executeGUI(() -> callback.onCoverLoaded(data));
+						BackgroundThread.instance().executeGUI(() -> {
+							if (guard == null || guard.isValid())
+								callback.onCoverLoaded(data);
+						});
 						return;
 					}
 				}
@@ -1373,6 +1865,135 @@ xml:base="http://lib.ololo.cc/opds/">
 		});
 	}
 
-	public static final int PROGRESS_DELAY_MILLIS = 2000;
+	public static String formatByteSize(long bytes) {
+		if (bytes < 1024)
+			return bytes + " B";
+		if (bytes < 1024 * 1024)
+			return (bytes / 1024) + " KB";
+		return String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0));
+	}
+
+	public static String extensionFromMimeType(String mimeType) {
+		if (mimeType == null)
+			return null;
+		String base = mimeType.trim().toLowerCase(Locale.ROOT);
+		int semi = base.indexOf(';');
+		if (semi >= 0)
+			base = base.substring(0, semi).trim();
+		DocumentFormat df = DocumentFormat.byMimeType(base);
+		if (df != null) {
+			if (df == DocumentFormat.FB2 && base.contains("zip"))
+				return "fb2.zip";
+			String[] exts = df.getExtensions();
+			if (exts != null && exts.length > 0)
+				return exts[0].startsWith(".") ? exts[0].substring(1) : exts[0];
+		}
+		if ("application/djvu".equals(base) || "image/vnd.djvu".equals(base) || "image/x-djvu".equals(base))
+			return "djvu";
+		if ("application/pdf".equals(base))
+			return "pdf";
+		if ("application/x-mobipocket-ebook".equals(base))
+			return "mobi";
+		if ("application/x-cbr".equals(base) || "application/vnd.comicbook-rar".equals(base))
+			return "cbr";
+		if ("application/x-cbz".equals(base) || "application/vnd.comicbook+zip".equals(base))
+			return "cbz";
+		if ("application/vnd.amazon.ebook".equals(base))
+			return "azw3";
+		return null;
+	}
+
+	public static String formatLabelFromMimeType(String mimeType) {
+		String ext = extensionFromMimeType(mimeType);
+		if (ext != null && !ext.isEmpty())
+			return ext.toUpperCase(Locale.ROOT);
+		if (mimeType != null && !mimeType.trim().isEmpty()) {
+			int slash = mimeType.indexOf('/');
+			String part = slash >= 0 ? mimeType.substring(slash + 1) : mimeType;
+			int semi = part.indexOf(';');
+			if (semi >= 0)
+				part = part.substring(0, semi);
+			return part.trim().toUpperCase(Locale.ROOT);
+		}
+		return "";
+	}
+
+	static ArrayList<String> buildFallbackSearchTerms(String query) {
+		ArrayList<String> fallbacks = new ArrayList<>();
+		if (query == null)
+			return fallbacks;
+		String trimmed = query.trim();
+		if (trimmed.isEmpty())
+			return fallbacks;
+		String[] tokens = trimmed.split("\\s+");
+		if (tokens.length < 2)
+			return fallbacks;
+		String last = tokens[tokens.length - 1];
+		if (last.length() >= 2)
+			fallbacks.add(last);
+		String first = tokens[0];
+		if (first.length() >= 2 && !first.equalsIgnoreCase(last))
+			fallbacks.add(first);
+		return fallbacks;
+	}
+
+	static String extractSearchTermFromUrl(String url) {
+		if (url == null || url.isEmpty())
+			return null;
+		int qIdx = url.indexOf('?');
+		if (qIdx < 0 || qIdx + 1 >= url.length())
+			return null;
+		String query = url.substring(qIdx + 1);
+		String[] pairs = query.split("&");
+		for (String pair : pairs) {
+			int eq = pair.indexOf('=');
+			if (eq <= 0)
+				continue;
+			String key = pair.substring(0, eq);
+			if ("searchTerm".equals(key) || "q".equals(key) || "query".equals(key)) {
+				try {
+					return URLDecoder.decode(pair.substring(eq + 1), "UTF-8");
+				} catch (Exception e) {
+					return pair.substring(eq + 1);
+				}
+			}
+		}
+		return null;
+	}
+
+	static String replaceSearchTermInUrl(String url, String newTerm) {
+		if (url == null || newTerm == null)
+			return null;
+		int qIdx = url.indexOf('?');
+		if (qIdx < 0 || qIdx + 1 >= url.length())
+			return null;
+		String base = url.substring(0, qIdx + 1);
+		String[] pairs = url.substring(qIdx + 1).split("&");
+		StringBuilder sb = new StringBuilder(base);
+		boolean replaced = false;
+		String encoded;
+		try {
+			encoded = URLEncoder.encode(newTerm, "UTF-8").replace("+", "%20");
+		} catch (Exception e) {
+			return null;
+		}
+		for (int i = 0; i < pairs.length; i++) {
+			if (i > 0)
+				sb.append('&');
+			int eq = pairs[i].indexOf('=');
+			if (eq > 0) {
+				String key = pairs[i].substring(0, eq);
+				if ("searchTerm".equals(key) || "q".equals(key) || "query".equals(key)) {
+					sb.append(key).append('=').append(encoded);
+					replaced = true;
+					continue;
+				}
+			}
+			sb.append(pairs[i]);
+		}
+		return replaced ? sb.toString() : null;
+	}
+
+	public static final int PROGRESS_DELAY_MILLIS = 300;
 	public static final int MAX_OPDS_ITEMS = 1000;
 }

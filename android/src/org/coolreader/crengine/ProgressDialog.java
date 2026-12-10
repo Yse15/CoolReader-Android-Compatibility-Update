@@ -48,6 +48,7 @@ public class ProgressDialog extends AlertDialog {
     
     private ProgressBar mProgress;
     private TextView mMessageView;
+    private TextView mProgressPercent;
     
     private int mProgressStyle = STYLE_SPINNER;
     
@@ -111,10 +112,12 @@ public class ProgressDialog extends AlertDialog {
                 @Override
                 public void handleMessage(Message msg) {
                     super.handleMessage(msg);
+                    updatePercentText();
                 }
             };
             View view = inflater.inflate(R.layout.alert_dialog_progress, null);
             mProgress = (ProgressBar) view.findViewById(R.id.progress);
+            mProgressPercent = (TextView) view.findViewById(R.id.progress_percent);
             //view.setBackgroundColor(Color.WHITE);
             setView(view);
 //    		if ( DeviceInfo.FORCE_LIGHT_THEME ) {
@@ -255,6 +258,18 @@ public class ProgressDialog extends AlertDialog {
             mProgress.setIndeterminate(indeterminate);
         } else {
             mIndeterminate = indeterminate;
+        }
+        updatePercentText();
+    }
+
+    private void updatePercentText() {
+        if (mProgressPercent == null)
+            return;
+        if (isIndeterminate() || getMax() <= 0) {
+            mProgressPercent.setText("");
+        } else {
+            int pct = (int) Math.min(100L, Math.max(0L, (long) getProgress() * 100L / getMax()));
+            mProgressPercent.setText(pct + "%");
         }
     }
 

@@ -24,6 +24,7 @@ import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageButton;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
@@ -65,10 +66,27 @@ public class BrowserViewLayout extends ViewGroup {
 	}
 
 	private boolean progressStatusEnabled = false;
+	private boolean opdsSearchVisible = false;
+	private boolean opdsRefreshVisible = false;
 	public void setBrowserProgressStatus(boolean enable) {
 		progressStatusEnabled = enable;
 		ProgressBar progressBar = titleView.findViewById(R.id.progress);
 		progressBar.setVisibility(enable ? View.VISIBLE : View.GONE);
+	}
+
+	public void setOpdsBarActions(boolean showSearch, boolean showRefresh) {
+		opdsSearchVisible = showSearch;
+		opdsRefreshVisible = showRefresh;
+		ImageButton btnSearch = titleView.findViewById(R.id.btn_opds_search);
+		if (btnSearch != null) {
+			btnSearch.setVisibility(showSearch ? View.VISIBLE : View.GONE);
+			btnSearch.setOnClickListener(showSearch ? v -> contentView.showFindBookDialog() : null);
+		}
+		ImageButton btnRefresh = titleView.findViewById(R.id.btn_opds_refresh);
+		if (btnRefresh != null) {
+			btnRefresh.setVisibility(showRefresh ? View.VISIBLE : View.GONE);
+			btnRefresh.setOnClickListener(showRefresh ? v -> contentView.refreshCurrentOPDSDirectory() : null);
+		}
 	}
 
 	public void onThemeChanged(InterfaceTheme theme) {
@@ -80,6 +98,7 @@ public class BrowserViewLayout extends ViewGroup {
 		addView(titleView);
 		setBrowserTitle(browserTitle);
 		setBrowserProgressStatus(progressStatusEnabled);
+		setOpdsBarActions(opdsSearchVisible, opdsRefreshVisible);
 		toolbarView.setBackgroundResource(theme.getBrowserToolbarBackground(toolbarView.isVertical()));
 		toolbarView.onThemeChanged(theme);
 		if (activity != null) {

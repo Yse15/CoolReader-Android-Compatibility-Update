@@ -44,6 +44,7 @@ public class FileInfo implements Parcelable {
 	public final static String ROOT_DIR_TAG = "@root";
 	public final static String OPDS_LIST_TAG = "@opds";
 	public final static String OPDS_DIR_PREFIX = "@opds:";
+	public final static String OPDS_LOAD_MORE_TAG = "@opds_more:";
 	public final static String ONLINE_CATALOG_PLUGIN_PREFIX = "@plugin:";
 	public final static String GENRES_TAG = "@genresRoot";
 	public final static String GENRES_GROUP_PREFIX = "@genresGroup:";
@@ -462,12 +463,17 @@ public class FileInfo implements Parcelable {
 	
 	public boolean isOPDSDir()
 	{
-		return pathname!=null && pathname.startsWith(OPDS_DIR_PREFIX) && (getOPDSEntryInfo() == null || getOPDSEntryInfo().getBestAcquisitionLink() == null);
+		return pathname!=null && !isOPDSLoadMore() && pathname.startsWith(OPDS_DIR_PREFIX) && (getOPDSEntryInfo() == null || !getOPDSEntryInfo().hasAnyAcquisitionLink());
 	}
 	
 	public boolean isOPDSBook()
 	{
-		return pathname!=null && pathname.startsWith(OPDS_DIR_PREFIX) && getOPDSEntryInfo() != null && getOPDSEntryInfo().getBestAcquisitionLink() != null;
+		return pathname!=null && pathname.startsWith(OPDS_DIR_PREFIX) && getOPDSEntryInfo() != null && getOPDSEntryInfo().hasAnyAcquisitionLink();
+	}
+
+	public boolean isOPDSLoadMore()
+	{
+		return pathname != null && pathname.startsWith(OPDS_LOAD_MORE_TAG);
 	}
 	
 	public OPDSUtil.EntryInfo getOPDSEntryInfo() {
@@ -587,12 +593,38 @@ public class FileInfo implements Parcelable {
 	}
 	
 	public String opdsSearchUrl;
+	public boolean opdsSearchIsDescriptor;
+	public String opdsNextPageUrl;
 
 	public String getOPDSSearchUrl() {
 		if (opdsSearchUrl != null && opdsSearchUrl.length() > 0)
 			return opdsSearchUrl;
 		if (parent != null)
 			return parent.getOPDSSearchUrl();
+		return null;
+	}
+
+	public boolean isOPDSSearchDescriptor() {
+		if (opdsSearchUrl != null && opdsSearchUrl.length() > 0)
+			return opdsSearchIsDescriptor;
+		if (parent != null)
+			return parent.isOPDSSearchDescriptor();
+		return false;
+	}
+
+	public String getOPDSUsername() {
+		if (username != null && username.length() > 0)
+			return username;
+		if (parent != null)
+			return parent.getOPDSUsername();
+		return null;
+	}
+
+	public String getOPDSPassword() {
+		if (password != null && password.length() > 0)
+			return password;
+		if (parent != null)
+			return parent.getOPDSPassword();
 		return null;
 	}
 
@@ -703,6 +735,15 @@ public class FileInfo implements Parcelable {
 		files = null;
 		dirs = null;
 		addItems( items );
+	}
+	public void removeOPDSLoadMoreItem() {
+		if (files == null)
+			return;
+		for (int i = files.size() - 1; i >= 0; i--) {
+			if (files.get(i).isOPDSLoadMore()) {
+				files.remove(i);
+			}
+		}
 	}
 	public boolean updateItem( FileInfo item ) {
 		if (null != dirs) {

@@ -53,8 +53,10 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public class MainDB extends BaseDB {
@@ -1813,6 +1815,63 @@ public class MainDB extends BaseDB {
 		}
 		endReading();
 		return list;
+	}
+
+	public HashMap<String, FileInfo> findBooksByTitles(Collection<String> titles) {
+		HashMap<String, FileInfo> matches = new HashMap<>();
+		if (!isOpened() || titles == null || titles.isEmpty())
+			return matches;
+		ArrayList<String> uniqueTitles = new ArrayList<>();
+		HashSet<String> seen = new HashSet<>();
+		for (String t : titles) {
+			if (t == null)
+				continue;
+			String trimmed = t.trim();
+			if (trimmed.isEmpty() || !seen.add(trimmed))
+				continue;
+			uniqueTitles.add(trimmed);
+		}
+		if (uniqueTitles.isEmpty())
+			return matches;
+		beginReading();
+		try {
+			final int chunkSize = 200;
+			for (int start = 0; start < uniqueTitles.size(); start += chunkSize) {
+				int end = Math.min(start + chunkSize, uniqueTitles.size());
+				List<String> chunk = uniqueTitles.subList(start, end);
+				StringBuilder sql = new StringBuilder(READ_FILEINFO_SQL);
+				sql.append(" WHERE b.title IN (");
+				for (int i = 0; i < chunk.size(); i++) {
+					if (i > 0)
+						sql.append(',');
+					sql.append('?');
+				}
+				sql.append(')');
+				String[] args = chunk.toArray(new String[0]);
+				try (Cursor rs = mDB.rawQuery(sql.toString(), args)) {
+					if (rs.moveToFirst()) {
+						do {
+							FileInfo fi = new FileInfo();
+							readFileInfoFromCursor(fi, rs);
+							if (!fi.fileExists())
+								continue;
+							fileInfoCache.put(fi);
+							if (fi.title != null) {
+								String key = fi.title.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+								if (!key.isEmpty() && !matches.containsKey(key)) {
+									matches.put(key, new FileInfo(fi));
+								}
+							}
+						} while (rs.moveToNext());
+					}
+				}
+			}
+		} catch (Exception e) {
+			log.e("findBooksByTitles error", e);
+		} finally {
+			endReading();
+		}
+		return matches;
 	}
 
 	public ArrayList<FileInfo> findByGenre(String genreCode, boolean showEmptyGenres) {

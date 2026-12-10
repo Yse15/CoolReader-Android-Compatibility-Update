@@ -45,6 +45,7 @@ public interface Settings {
     public static final String PROP_FONT_ANTIALIASING       ="font.antialiasing.mode";
     public static final String PROP_FONT_FACE               ="font.face.default";
     public static final String PROP_APP_FONT_FILTER_BY_LANG ="app.font.filter.by.lang";
+    public static final String PROP_APP_OPDS_PREFERRED_FORMAT ="app.opds.preferred.format";
     public static final String PROP_FONT_HINTING            ="font.hinting.mode";
     public static final String PROP_FONT_GAMMA              ="font.gamma";
     public static final String PROP_FONT_GAMMA_DAY          ="font.gamma.day";

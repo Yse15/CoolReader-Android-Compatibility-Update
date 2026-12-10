@@ -24,8 +24,8 @@
             android:layout_width="fill_parent"
             android:layout_height="wrap_content"
             android:editable="true"
-            android:singleLine="true"
-            android:text="New catalog name" />
+            android:hint="@string/dlg_catalog_name_hint"
+            android:singleLine="true" />
 
         <TextView
             android:id="@+id/lbl_catalog_url"
@@ -42,8 +42,9 @@
             android:layout_width="fill_parent"
             android:layout_height="wrap_content"
             android:editable="true"
-            android:singleLine="true"
-            android:text="http://" />
+            android:hint="@string/dlg_catalog_url_hint"
+            android:inputType="textUri"
+            android:singleLine="true" />
 
         <TextView
             android:id="@+id/lbl_catalog_username"
@@ -60,8 +61,8 @@
             android:layout_width="fill_parent"
             android:layout_height="wrap_content"
             android:editable="true"
-            android:singleLine="true"
-            android:text="http://" />
+            android:hint="@string/dlg_catalog_optional_hint"
+            android:singleLine="true" />
 
         <TextView
             android:id="@+id/lbl_catalog_password"
@@ -78,9 +79,24 @@
             android:layout_width="fill_parent"
             android:layout_height="wrap_content"
             android:editable="true"
+            android:hint="@string/dlg_catalog_optional_hint"
             android:password="true"
             android:inputType="textPassword"
-            android:singleLine="true"
-            android:text="http://" />
+            android:singleLine="true" />
+
+        <Button
+            android:id="@+id/btn_catalog_test"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="@string/opds_test_connection" />
+
+        <TextView
+            android:id="@+id/catalog_test_status"
+            style="@style/TextAppearance.Small"
+            android:layout_width="fill_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:visibility="gone" />
     </LinearLayout>
 </ScrollView>

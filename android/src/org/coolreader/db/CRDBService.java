@@ -53,6 +53,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 
 public class CRDBService extends BaseService {
 	public static final Logger log = L.create("db");
@@ -86,6 +87,10 @@ public class CRDBService extends BaseService {
 
 	public interface RestoreResultCallback {
 		void onComplete(boolean success, String errorMessage);
+	}
+
+	public interface BooksByTitleCallback {
+		void onBooksFound(HashMap<String, FileInfo> matches);
 	}
 
 	private static void copyDbFile(File src, File dst) throws IOException {
@@ -659,6 +664,18 @@ public class CRDBService extends BaseService {
 		});
 	}
 
+	public void findBooksByTitles(final Collection<String> titles, final BooksByTitleCallback callback, final Handler handler) {
+		execTask(new Task("findBooksByTitles") {
+			@Override
+			public void work() {
+				final HashMap<String, FileInfo> matches = mainDB.findBooksByTitles(titles);
+				if (callback != null) {
+					sendTask(handler, () -> callback.onBooksFound(matches));
+				}
+			}
+		});
+	}
+
 	private ArrayList<FileInfo> deepCopyFileInfos(final Collection<FileInfo> src) {
 		final ArrayList<FileInfo> list = new ArrayList<FileInfo>(src.size());
 		for (FileInfo fi : src)
@@ -963,6 +980,10 @@ public class CRDBService extends BaseService {
 
 		public void restoreMainDBFromFile(final File sourceDbFile, final RestoreResultCallback callback) {
 			getService().restoreMainDBFromFile(sourceDbFile, callback, new Handler(Looper.getMainLooper()));
+		}
+
+		public void findBooksByTitles(final Collection<String> titles, final BooksByTitleCallback callback) {
+			getService().findBooksByTitles(titles, callback, new Handler(Looper.getMainLooper()));
 		}
     }
 

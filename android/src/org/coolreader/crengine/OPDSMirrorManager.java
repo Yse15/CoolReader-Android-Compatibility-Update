@@ -160,7 +160,7 @@ public class OPDSMirrorManager {
 				BackgroundThread.instance().executeGUI(callback::onNoMirrorFound);
 			return;
 		}
-		BackgroundThread.instance().executeBackground(() -> {
+		new Thread(() -> {
 			boolean orbotUp = isOrbotAvailable();
 			for (String mirror : mirrors) {
 				if (failedUrl != null && isSameHost(failedUrl, mirror))
@@ -178,7 +178,7 @@ public class OPDSMirrorManager {
 			}
 			if (callback != null)
 				BackgroundThread.instance().executeGUI(callback::onNoMirrorFound);
-		});
+		}, "opds-mirror-probe").start();
 	}
 
 	private static boolean probeSingleMirror(String mirrorUrl) {

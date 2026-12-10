@@ -27,7 +27,9 @@
 package org.coolreader.crengine;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.view.ContextMenu;
+import android.view.Gravity;
 import android.view.GestureDetector;
 import android.view.GestureDetector.SimpleOnGestureListener;
 import android.view.KeyEvent;
@@ -38,6 +40,8 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Adapter;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -63,6 +67,12 @@ import java.net.MalformedURLException;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class FileBrowser extends LinearLayout implements FileInfoChangeListener {
 
@@ -163,6 +173,12 @@ public class FileBrowser extends LinearLayout implements FileInfoChangeListener 
 				return false;
 			if ( item.isDirectory ) {
 				showDirectory(item, null);
+				return true;
+			}
+			if (item.isOPDSLoadMore()) {
+				if (currDirectory != null && currDirectory.opdsNextPageUrl != null) {
+					loadOPDSDir(currDirectory, null, false, true, currDirectory.opdsNextPageUrl);
+				}
 				return true;
 			}
 			if (item.isOPDSBook())
@@ -362,6 +378,17 @@ public class FileBrowser extends LinearLayout implements FileInfoChangeListener 
 			log.d("catalog_open menu item selected");
 			showOPDSDir(selectedItem, null);
 			return true;
+		case R.id.opds_refresh:
+			refreshCurrentOPDSDirectory();
+			return true;
+		case R.id.opds_quick_download:
+			if (selectedItem != null && selectedItem.isOPDSBook()) {
+				OPDSUtil.EntryInfo entry = selectedItem.getOPDSEntryInfo();
+				String prefFmt = mActivity.settings().getProperty(Settings.PROP_APP_OPDS_PREFERRED_FORMAT, "");
+				OPDSUtil.LinkInfo chosen = entry != null ? entry.getPreferredAcquisitionLink(prefFmt) : null;
+				downloadOPDSBook(selectedItem, chosen, false);
+			}
+			return true;
         case R.id.folder_open:
             log.d("folder_open menu item selected");
             showDirectory(selectedItem, null);
@@ -461,14 +488,38 @@ public class FileBrowser extends LinearLayout implements FileInfoChangeListener 
 		showDirectory(dir, null);
 	}
 	
+	private static final String OPDS_SEARCH_PREFS = "opds_search_prefs";
+	private static final String OPDS_SEARCH_HISTORY_KEY = "history";
+	private static final int OPDS_SEARCH_HISTORY_MAX = 12;
+
+	private final AtomicInteger mOpdsCoverGeneration = new AtomicInteger(0);
+	private final Set<String> mRequestedOpdsCovers = Collections.synchronizedSet(new HashSet<>());
+
 	public void showFindBookDialog()
 	{
 		if (currDirectory != null && (currDirectory.isOPDSDir() || currDirectory.isOPDSBook())) {
 			final String searchTemplate = currDirectory.getOPDSSearchUrl();
 			if (searchTemplate != null) {
-				showOPDSSearchDialog(searchTemplate);
+				if (currDirectory.isOPDSSearchDescriptor()) {
+					final FileInfo targetDir = currDirectory;
+					OPDSUtil.resolveOpenSearchTemplateAsync(mActivity, searchTemplate,
+							targetDir.getOPDSUsername(), targetDir.getOPDSPassword(),
+							resolved -> {
+								if (resolved != null && !resolved.isEmpty()) {
+									targetDir.opdsSearchUrl = resolved;
+									targetDir.opdsSearchIsDescriptor = false;
+									showOPDSSearchDialog(resolved);
+								} else {
+									showOPDSLocalFilterDialog();
+								}
+							});
+				} else {
+					showOPDSSearchDialog(searchTemplate);
+				}
 				return;
 			}
+			showOPDSLocalFilterDialog();
+			return;
 		}
 		BookSearchDialog dlg = new BookSearchDialog( mActivity, results -> {
 			if (results != null) {
@@ -485,24 +536,161 @@ public class FileBrowser extends LinearLayout implements FileInfoChangeListener 
 		dlg.show();
 	}
 
-	private void showOPDSSearchDialog(final String searchTemplate) {
+	private ArrayList<String> loadOPDSSearchHistory() {
+		ArrayList<String> history = new ArrayList<>();
+		SharedPreferences prefs = mActivity.getSharedPreferences(OPDS_SEARCH_PREFS, Context.MODE_PRIVATE);
+		String raw = prefs.getString(OPDS_SEARCH_HISTORY_KEY, "");
+		if (raw != null && !raw.isEmpty()) {
+			String[] parts = raw.split("\n");
+			for (String p : parts) {
+				String trimmed = p.trim();
+				if (!trimmed.isEmpty() && !history.contains(trimmed)) {
+					history.add(trimmed);
+				}
+			}
+		}
+		return history;
+	}
+
+	private void saveOPDSSearchQuery(String query) {
+		if (query == null)
+			return;
+		String trimmed = query.trim();
+		if (trimmed.isEmpty())
+			return;
+		ArrayList<String> history = loadOPDSSearchHistory();
+		history.remove(trimmed);
+		history.add(0, trimmed);
+		while (history.size() > OPDS_SEARCH_HISTORY_MAX) {
+			history.remove(history.size() - 1);
+		}
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < history.size(); i++) {
+			if (i > 0)
+				sb.append('\n');
+			sb.append(history.get(i));
+		}
+		mActivity.getSharedPreferences(OPDS_SEARCH_PREFS, Context.MODE_PRIVATE)
+				.edit().putString(OPDS_SEARCH_HISTORY_KEY, sb.toString()).apply();
+	}
+
+	private void showOPDSLocalFilterDialog() {
+		if (currDirectory == null)
+			return;
 		android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(mActivity);
-		builder.setTitle(R.string.dlg_book_search);
+		builder.setTitle(R.string.opds_filter_list);
 		final android.widget.EditText input = new android.widget.EditText(mActivity);
 		input.setSingleLine(true);
-		input.setHint(R.string.dlg_book_search);
+		input.setHint(R.string.opds_filter_hint);
 		int pad = (int) (16 * mActivity.getResources().getDisplayMetrics().density);
 		LinearLayout container = new LinearLayout(mActivity);
 		container.setOrientation(LinearLayout.VERTICAL);
 		container.setPadding(pad, pad / 2, pad, 0);
 		container.addView(input);
 		builder.setView(container);
+		Runnable applyFilter = () -> {
+			String query = input.getText() != null ? input.getText().toString().trim().toLowerCase(Locale.ROOT) : "";
+			if (query.isEmpty())
+				return;
+			FileInfo filteredDir = new FileInfo();
+			filteredDir.isDirectory = true;
+			filteredDir.pathname = FileInfo.OPDS_DIR_PREFIX + (currDirectory.getOPDSUrl() != null ? currDirectory.getOPDSUrl() : "") + "#filter";
+			filteredDir.filename = currDirectory.filename + ": " + query;
+			filteredDir.parent = currDirectory;
+			filteredDir.opdsSearchUrl = currDirectory.getOPDSSearchUrl();
+			filteredDir.opdsSearchIsDescriptor = currDirectory.isOPDSSearchDescriptor();
+			filteredDir.username = currDirectory.getOPDSUsername();
+			filteredDir.password = currDirectory.getOPDSPassword();
+			ArrayList<FileInfo> matched = new ArrayList<>();
+			for (int i = 0; i < currDirectory.dirCount(); i++) {
+				FileInfo d = currDirectory.getDir(i);
+				String name = d.filename != null ? d.filename.toLowerCase(Locale.ROOT) : "";
+				String title = d.title != null ? d.title.toLowerCase(Locale.ROOT) : "";
+				if (name.contains(query) || title.contains(query))
+					matched.add(d);
+			}
+			for (int i = 0; i < currDirectory.fileCount(); i++) {
+				FileInfo f = currDirectory.getFile(i);
+				if (f.isOPDSLoadMore())
+					continue;
+				String title = f.title != null ? f.title.toLowerCase(Locale.ROOT) : "";
+				String authors = f.authors != null ? f.authors.toLowerCase(Locale.ROOT) : "";
+				String name = f.filename != null ? f.filename.toLowerCase(Locale.ROOT) : "";
+				if (title.contains(query) || authors.contains(query) || name.contains(query))
+					matched.add(f);
+			}
+			if (matched.isEmpty()) {
+				mActivity.showToast(R.string.dlg_book_search_not_found);
+				return;
+			}
+			filteredDir.addItems(matched);
+			showDirectoryInternal(filteredDir, null);
+		};
+		builder.setPositiveButton(android.R.string.ok, (dialog, which) -> applyFilter.run());
+		builder.setNegativeButton(android.R.string.cancel, (dialog, which) -> dialog.cancel());
+		final android.app.AlertDialog dlg = builder.create();
+		input.setOnEditorActionListener((v, actionId, event) -> {
+			dlg.dismiss();
+			applyFilter.run();
+			return true;
+		});
+		dlg.show();
+	}
+
+	private void showOPDSSearchDialog(final String searchTemplate) {
+		android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(mActivity);
+		builder.setTitle(R.string.dlg_book_search);
+		final android.widget.EditText input = new android.widget.EditText(mActivity);
+		input.setSingleLine(true);
+		input.setHint(R.string.opds_search_hint);
+		int pad = (int) (16 * mActivity.getResources().getDisplayMetrics().density);
+		LinearLayout container = new LinearLayout(mActivity);
+		container.setOrientation(LinearLayout.VERTICAL);
+		container.setPadding(pad, pad / 2, pad, 0);
+		container.addView(input);
+
+		final ArrayList<String> history = loadOPDSSearchHistory();
+		final LinearLayout historySection = new LinearLayout(mActivity);
+		historySection.setOrientation(LinearLayout.VERTICAL);
+		if (!history.isEmpty()) {
+			LinearLayout headerRow = new LinearLayout(mActivity);
+			headerRow.setOrientation(LinearLayout.HORIZONTAL);
+			headerRow.setGravity(Gravity.CENTER_VERTICAL);
+			headerRow.setPadding(0, pad / 2, 0, pad / 4);
+			TextView histLabel = new TextView(mActivity);
+			histLabel.setText(R.string.opds_search_history);
+			histLabel.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+			Button clearBtn = new Button(mActivity, null, android.R.attr.buttonStyleSmall);
+			clearBtn.setText(R.string.opds_clear_history);
+			headerRow.addView(histLabel);
+			headerRow.addView(clearBtn);
+			historySection.addView(headerRow);
+
+			ListView historyList = new ListView(mActivity);
+			ArrayAdapter<String> histAdapter = new ArrayAdapter<>(mActivity, android.R.layout.simple_list_item_1, history);
+			historyList.setAdapter(histAdapter);
+			historyList.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+					(int) (160 * mActivity.getResources().getDisplayMetrics().density)));
+			historySection.addView(historyList);
+
+			clearBtn.setOnClickListener(v -> {
+				mActivity.getSharedPreferences(OPDS_SEARCH_PREFS, Context.MODE_PRIVATE)
+						.edit().remove(OPDS_SEARCH_HISTORY_KEY).apply();
+				historySection.setVisibility(View.GONE);
+			});
+
+			container.addView(historySection);
+		}
+
+		builder.setView(container);
+		final FileInfo originDir = currDirectory;
 		Runnable performSearch = () -> {
 			String query = input.getText() != null ? input.getText().toString().trim() : "";
 			if (query.length() == 0)
 				return;
+			saveOPDSSearchQuery(query);
 			try {
-				String encoded = java.net.URLEncoder.encode(query, "UTF-8");
+				String encoded = java.net.URLEncoder.encode(query, "UTF-8").replace("+", "%20");
 				String searchUrl = searchTemplate.contains("{searchTerms}")
 						? searchTemplate.replace("{searchTerms}", encoded)
 						: (searchTemplate + encoded);
@@ -510,8 +698,13 @@ public class FileBrowser extends LinearLayout implements FileInfoChangeListener 
 				searchDir.isDirectory = true;
 				searchDir.pathname = FileInfo.OPDS_DIR_PREFIX + searchUrl;
 				searchDir.filename = query;
-				searchDir.parent = currDirectory;
+				searchDir.parent = originDir;
 				searchDir.opdsSearchUrl = searchTemplate;
+				searchDir.opdsSearchIsDescriptor = false;
+				if (originDir != null) {
+					searchDir.username = originDir.getOPDSUsername();
+					searchDir.password = originDir.getOPDSPassword();
+				}
 				showOPDSDir(searchDir, null);
 			} catch (Exception e) {
 				log.e("OPDS search error", e);
@@ -521,6 +714,14 @@ public class FileBrowser extends LinearLayout implements FileInfoChangeListener 
 		builder.setPositiveButton(android.R.string.ok, (dialog, which) -> performSearch.run());
 		builder.setNegativeButton(android.R.string.cancel, (dialog, which) -> dialog.cancel());
 		final android.app.AlertDialog dlg = builder.create();
+		if (!history.isEmpty()) {
+			ListView histView = (ListView) historySection.getChildAt(1);
+			histView.setOnItemClickListener((parent, view, position, id) -> {
+				input.setText(history.get(position));
+				dlg.dismiss();
+				performSearch.run();
+			});
+		}
 		input.setOnEditorActionListener((v, actionId, event) -> {
 			dlg.dismiss();
 			performSearch.run();
@@ -709,44 +910,43 @@ public class FileBrowser extends LinearLayout implements FileInfoChangeListener 
 	private void checkLocalCopiesForOPDSItems(final ArrayList<FileInfo> items) {
 		if (items == null || items.isEmpty() || mActivity.getDB() == null)
 			return;
-		mHistory.getOrLoadRecentBooks(mActivity.getDB(), recentBooks -> {
-			BackgroundThread.instance().postBackground(() -> {
-				boolean anyUpdated = false;
-				for (FileInfo opdsItem : items) {
-					if (!opdsItem.isOPDSBook())
-						continue;
-					FileInfo matched = null;
-					String opdsTitle = normalizeBookKey(opdsItem.title);
-					if (recentBooks != null && !opdsTitle.isEmpty()) {
-						for (BookInfo bi : recentBooks) {
-							FileInfo recentFi = bi.getFileInfo();
-							if (recentFi == null || recentFi.isOPDSBook())
-								continue;
-							if (opdsTitle.equals(normalizeBookKey(recentFi.title))) {
-								String path = recentFi.getPathName();
-								if (path != null && new File(path).exists()) {
-									matched = recentFi;
-									break;
-								}
-							}
-						}
-					}
-					if (matched == null) {
-						matched = findDownloadedFileOnDisk(opdsItem);
-					}
-					if (matched != null) {
-						opdsItem.localCopy = matched;
-						anyUpdated = true;
-					}
+		final ArrayList<FileInfo> opdsBooks = new ArrayList<>();
+		final ArrayList<String> titles = new ArrayList<>();
+		for (FileInfo fi : items) {
+			if (fi != null && fi.isOPDSBook()) {
+				opdsBooks.add(fi);
+				if (fi.title != null && !fi.title.trim().isEmpty()) {
+					titles.add(fi.title.trim());
 				}
-				if (anyUpdated) {
-					BackgroundThread.instance().postGUI(() -> {
-						if (currentListAdapter != null)
-							currentListAdapter.notifyDataSetChanged();
-					});
+			}
+		}
+		if (opdsBooks.isEmpty())
+			return;
+		mActivity.getDB().findBooksByTitles(titles, dbMatches -> BackgroundThread.instance().postBackground(() -> {
+			boolean anyUpdated = false;
+			for (FileInfo opdsItem : opdsBooks) {
+				FileInfo matched = null;
+				String opdsTitle = normalizeBookKey(opdsItem.title);
+				if (dbMatches != null && !opdsTitle.isEmpty()) {
+					matched = dbMatches.get(opdsTitle);
+					if (matched != null && !matched.fileExists())
+						matched = null;
 				}
-			});
-		});
+				if (matched == null) {
+					matched = findDownloadedFileOnDisk(opdsItem);
+				}
+				if (matched != null) {
+					opdsItem.localCopy = matched;
+					anyUpdated = true;
+				}
+			}
+			if (anyUpdated) {
+				BackgroundThread.instance().postGUI(() -> {
+					if (currentListAdapter != null)
+						currentListAdapter.notifyDataSetChanged();
+				});
+			}
+		}));
 	}
 
 	private void handleOPDSBookClick(final FileInfo item) {
@@ -755,65 +955,189 @@ public class FileBrowser extends LinearLayout implements FileInfoChangeListener 
 		if (item.localCopy == null) {
 			item.localCopy = findDownloadedFileOnDisk(item);
 		}
-		if (item.localCopy != null && new File(item.localCopy.getPathName()).exists()) {
-			String displayName = (item.localCopy.filename != null && !item.localCopy.filename.isEmpty())
-					? item.localCopy.filename
-					: new File(item.localCopy.getPathName()).getName();
-			new android.app.AlertDialog.Builder(mActivity)
-					.setTitle(item.title != null && !item.title.isEmpty() ? item.title : item.filename)
-					.setMessage(mActivity.getString(R.string.opds_already_downloaded_msg, displayName))
-					.setPositiveButton(R.string.opds_open_local, (dialog, which) -> mActivity.loadDocument(item.localCopy, true))
-					.setNeutralButton(R.string.opds_download_again, (dialog, which) -> chooseOPDSFormatAndDownload(item))
-					.setNegativeButton(R.string.dlg_button_cancel, null)
-					.show();
-			return;
-		}
-		chooseOPDSFormatAndDownload(item);
+		String prefFmt = mActivity.settings().getProperty(Settings.PROP_APP_OPDS_PREFERRED_FORMAT, "");
+		String referer = currDirectory != null ? currDirectory.getOPDSUrl() : null;
+		new OPDSBookInfoDialog(mActivity, item, referer, prefFmt, new OPDSBookInfoDialog.ActionListener() {
+			@Override
+			public void onOpenLocal(FileInfo localCopy) {
+				mActivity.loadDocument(localCopy, true);
+			}
+
+			@Override
+			public void onDownload(FileInfo opdsItem, OPDSUtil.LinkInfo chosenLink, boolean openAfterDownload) {
+				downloadOPDSBook(opdsItem, chosenLink, openAfterDownload);
+			}
+		}).show();
 	}
 
-	private void chooseOPDSFormatAndDownload(final FileInfo item) {
-		OPDSUtil.EntryInfo entry = item.getOPDSEntryInfo();
-		final ArrayList<OPDSUtil.LinkInfo> acqLinks = entry != null ? entry.getAcquisitionLinks() : null;
-		if (acqLinks != null && acqLinks.size() > 1) {
-			final String[] labels = new String[acqLinks.size()];
-			for (int i = 0; i < acqLinks.size(); i++) {
-				OPDSUtil.LinkInfo link = acqLinks.get(i);
-				DocumentFormat fmt = DocumentFormat.byMimeType(link.type);
-				String fmtName = fmt != null ? fmt.name() : link.type;
-				if (link.type != null && link.type.contains("zip") && fmt == DocumentFormat.FB2) {
-					fmtName = "FB2 (.fb2.zip)";
-				} else if (fmt != null && fmt.getExtensions() != null && fmt.getExtensions().length > 0) {
-					fmtName = fmtName + " (" + fmt.getExtensions()[0] + ")";
-				}
-				labels[i] = fmtName;
-			}
-			new android.app.AlertDialog.Builder(mActivity)
-					.setTitle(R.string.opds_choose_format)
-					.setItems(labels, (dialog, which) -> {
-						OPDSUtil.LinkInfo chosen = acqLinks.get(which);
-						item.pathname = FileInfo.OPDS_DIR_PREFIX + chosen.href;
-						DocumentFormat fmt = DocumentFormat.byMimeType(chosen.type);
-						if (fmt != null)
-							item.format = fmt;
-						showOPDSDir(item, null);
-					})
-					.setNegativeButton(R.string.dlg_button_cancel, null)
-					.show();
+	private void downloadOPDSBook(final FileInfo item, final OPDSUtil.LinkInfo chosenLink, final boolean openAfterDownload) {
+		if (item == null)
 			return;
+		String targetUrl = chosenLink != null && chosenLink.href != null ? chosenLink.href : item.getOPDSUrl();
+		if (targetUrl == null || targetUrl.isEmpty())
+			return;
+		DocumentFormat chosenFmt = (chosenLink != null && chosenLink.type != null)
+				? DocumentFormat.byMimeType(chosenLink.type)
+				: item.format;
+		final String username = item.getOPDSUsername();
+		final String password = item.getOPDSPassword();
+		final String referer = currDirectory != null ? currDirectory.getOPDSUrl() : null;
+		try {
+			final URL uri = new URL(targetUrl);
+			final OPDSUtil.DownloadTask[] downloadTaskHolder = new OPDSUtil.DownloadTask[1];
+			DownloadCallback callback = new DownloadCallback() {
+				@Override
+				public boolean onEntries(DocInfo doc, Collection<EntryInfo> entries) {
+					return false;
+				}
+
+				@Override
+				public boolean onFinish(DocInfo doc, Collection<EntryInfo> entries) {
+					return false;
+				}
+
+				FileInfo downloadDir;
+				@Override
+				public File onDownloadStart(String type, String url) {
+					downloadDir = Services.getScanner().getDownloadDirectory();
+					String subdir;
+					if (item.authors != null && !item.authors.isEmpty()) {
+						subdir = Utils.transcribeFileName(item.authors);
+						if (subdir.length() > MAX_SUBDIR_LEN)
+							subdir = subdir.substring(0, MAX_SUBDIR_LEN);
+					} else {
+						subdir = "NoAuthor";
+					}
+					if (downloadDir == null)
+						return null;
+					File result = new File(downloadDir.getPathName(), subdir);
+					result.mkdirs();
+					downloadDir.findItemByPathName(result.getAbsolutePath());
+					return result;
+				}
+
+				@Override
+				public void onDownloadEnd(String type, String url, File file) {
+					if (DeviceInfo.EINK_SONY) {
+						SonyBookSelector selector = new SonyBookSelector(mActivity);
+						selector.notifyScanner(file.getAbsolutePath());
+					}
+					mEngine.hideProgress();
+					FileInfo fi = new FileInfo(file);
+					FileInfo dir = mScanner.findParent(fi, downloadDir);
+					if (dir == null)
+						dir = downloadDir;
+					mScanner.listDirectory(dir);
+					FileInfo savedItem = dir.findItemByPathName(file.getAbsolutePath());
+					FileInfo toUse = savedItem != null ? savedItem : fi;
+					item.localCopy = toUse;
+					if (currentListAdapter != null)
+						currentListAdapter.notifyDataSetChanged();
+					if (openAfterDownload) {
+						mActivity.loadDocument(toUse, true);
+					} else {
+						mActivity.showToast(mActivity.getString(R.string.opds_download_complete_toast, toUse.getFileNameToDisplay()));
+					}
+				}
+
+				@Override
+				public void onDownloadProgress(String type, String url, int percent) {
+					mEngine.showProgress(percent * 100, "Downloading", () -> {
+						if (downloadTaskHolder[0] != null)
+							downloadTaskHolder[0].cancel();
+					});
+				}
+
+				@Override
+				public void onError(String message) {
+					mEngine.hideProgress();
+					new android.app.AlertDialog.Builder(mActivity)
+							.setTitle(R.string.opds_error_title)
+							.setMessage(message)
+							.setPositiveButton(R.string.opds_retry, (d, w) -> downloadOPDSBook(item, chosenLink, openAfterDownload))
+							.setNegativeButton(R.string.dlg_button_cancel, null)
+							.show();
+				}
+			};
+			String fileMimeType = (chosenLink != null && chosenLink.type != null)
+					? chosenLink.type
+					: (chosenFmt != null ? chosenFmt.getMimeFormat() : null);
+			String defFileName = Utils.transcribeFileName(item.title != null && !item.title.isEmpty() ? item.title : item.filename);
+			if (chosenFmt != null && chosenFmt.getExtensions() != null && chosenFmt.getExtensions().length > 0)
+				defFileName = defFileName + chosenFmt.getExtensions()[0];
+			final OPDSUtil.DownloadTask downloadTask = OPDSUtil.create(mActivity, uri, defFileName, fileMimeType,
+					referer, callback, username, password, false);
+			downloadTaskHolder[0] = downloadTask;
+			downloadTask.run();
+		} catch (MalformedURLException e) {
+			log.e("MalformedURLException: " + targetUrl);
+			mActivity.showToast(R.string.opds_invalid_url);
 		}
-		showOPDSDir(item, null);
+	}
+
+	public void refreshCurrentOPDSDirectory() {
+		if (currDirectory != null && currDirectory.isOPDSDir()) {
+			currDirectory.clear();
+			currDirectory.opdsNextPageUrl = null;
+			mOpdsCoverGeneration.incrementAndGet();
+			mRequestedOpdsCovers.clear();
+			if (currentListAdapter != null)
+				currentListAdapter.notifyDataSetChanged();
+			loadOPDSDir(currDirectory, null, true, false, null);
+		}
 	}
 
 	private void showOPDSDir( final FileInfo fileOrDir, final FileInfo itemToSelect ) {
-		
-		if ( fileOrDir.fileCount()>0 || fileOrDir.dirCount()>0 ) {
+		loadOPDSDir(fileOrDir, itemToSelect, false, false, null);
+	}
+
+	private void loadOPDSDir( final FileInfo fileOrDir, final FileInfo itemToSelect,
+			final boolean bypassCache, final boolean appendNextPage, final String overrideUrl ) {
+		loadOPDSDir(fileOrDir, itemToSelect, bypassCache, appendNextPage, overrideUrl, false, null, null);
+	}
+
+	private void prioritizeFallbackMatches(ArrayList<FileInfo> items, String originalQuery) {
+		if (items == null || items.size() <= 1 || originalQuery == null)
+			return;
+		String[] tokens = originalQuery.trim().toLowerCase(Locale.ROOT).split("\\s+");
+		if (tokens.length < 2)
+			return;
+		ArrayList<FileInfo> exact = new ArrayList<>();
+		ArrayList<FileInfo> rest = new ArrayList<>();
+		for (FileInfo item : items) {
+			String haystack = ((item.title != null ? item.title : "") + " "
+					+ (item.filename != null ? item.filename : "") + " "
+					+ (item.authors != null ? item.authors : "")).toLowerCase(Locale.ROOT);
+			boolean allMatch = true;
+			for (String tok : tokens) {
+				if (!tok.isEmpty() && !haystack.contains(tok)) {
+					allMatch = false;
+					break;
+				}
+			}
+			if (allMatch)
+				exact.add(item);
+			else
+				rest.add(item);
+		}
+		if (!exact.isEmpty() && !rest.isEmpty()) {
+			items.clear();
+			items.addAll(exact);
+			items.addAll(rest);
+		}
+	}
+
+	private void loadOPDSDir( final FileInfo fileOrDir, final FileInfo itemToSelect,
+			final boolean bypassCache, final boolean appendNextPage, final String overrideUrl,
+			final boolean fallbackAttempted, final String fallbackOriginalQuery, final String fallbackUsedTerm ) {
+		if ( !bypassCache && !appendNextPage && (fileOrDir.fileCount()>0 || fileOrDir.dirCount()>0) ) {
 			// already downloaded
 			BackgroundThread.instance().executeGUI(() -> showDirectoryInternal(fileOrDir, itemToSelect));
 			return;
 		}
 		
 		final FileInfo prevDir = currDirectory;
-		if (currDirectory == null || (!currDirectory.isOPDSRoot() && !currDirectory.isOPDSBook() && !currDirectory.isOPDSDir())) {
+		if (!appendNextPage && (currDirectory == null || (!currDirectory.isOPDSRoot() && !currDirectory.isOPDSBook() && !currDirectory.isOPDSDir()))) {
 			// show empty directory before trying to download catalog
 			showDirectoryInternal(fileOrDir, itemToSelect);
 			// update last usage
@@ -822,51 +1146,65 @@ public class FileBrowser extends LinearLayout implements FileInfoChangeListener 
 			mActivity.refreshOPDSRootDirectory(false);
 		}
 		
-		final String url = fileOrDir.getOPDSUrl();
+		final String url = overrideUrl != null ? overrideUrl : fileOrDir.getOPDSUrl();
 		final FileInfo myCurrDirectory = prevDir;
+		final String authUser = fileOrDir.getOPDSUsername();
+		final String authPass = fileOrDir.getOPDSPassword();
 		if ( url!=null ) {
 			try {
 				final URL uri = new URL(url);
-				final OPDSUtil.DownloadTask[] downloadTaskHolder = new OPDSUtil.DownloadTask[1];
 				final boolean[] mirrorRotated = { false };
 				DownloadCallback callback = new DownloadCallback() {
 
 					private boolean processNewEntries(DocInfo doc,
 							Collection<EntryInfo> entries, boolean notifyNoEntries) {
 						log.d("OPDS: processNewEntries: " + entries.size() + (notifyNoEntries ? " - done":" - to continue"));
-						if (doc != null && doc.searchLink != null && doc.searchLink.href != null)
-							fileOrDir.opdsSearchUrl = doc.searchLink.href;
+						if (doc != null) {
+							if (doc.searchLink != null && doc.searchLink.href != null) {
+								fileOrDir.opdsSearchUrl = doc.searchLink.href;
+								fileOrDir.opdsSearchIsDescriptor = false;
+							} else if (doc.openSearchDescriptionLink != null && doc.openSearchDescriptionLink.href != null) {
+								fileOrDir.opdsSearchUrl = doc.openSearchDescriptionLink.href;
+								fileOrDir.opdsSearchIsDescriptor = true;
+							}
+						}
 						if (myCurrDirectory != currDirectory && currDirectory != fileOrDir) {
 							log.w("current directory has been changed: ignore downloaded items");
 							return false;
 						}
 						ArrayList<FileInfo> items = new ArrayList<>();
 						for ( EntryInfo entry : entries ) {
-							OPDSUtil.LinkInfo acquisition = entry.getBestAcquisitionLink();
-							if ( acquisition!=null ) {
-								FileInfo file = new FileInfo();
-								file.isDirectory = false;
-								file.pathname = FileInfo.OPDS_DIR_PREFIX + acquisition.href;
-								file.filename = Utils.cleanupHtmlTags(entry.content);
-								file.title = entry.title;
-								file.format = DocumentFormat.byMimeType(acquisition.type);
-								file.authors = entry.getAuthors();
-								file.isListed = true;
-								file.isScanned = true;
-								file.parent = fileOrDir;
-								file.tag = entry;
-								items.add(file);
-								if (coverPagesEnabled && entry.icon != null) {
-									final FileInfo coverFile = file;
-									OPDSUtil.fetchCoverAsync(mActivity, entry.icon, url, fileOrDir.username, fileOrDir.password,
-											data -> setCoverpageData(coverFile, data));
+							if ( entry.hasAnyAcquisitionLink() ) {
+								OPDSUtil.LinkInfo acquisition = entry.getBestAcquisitionLink();
+								if (acquisition == null) {
+									ArrayList<OPDSUtil.LinkInfo> allAcq = entry.getAllAcquisitionLinks();
+									if (!allAcq.isEmpty())
+										acquisition = allAcq.get(0);
 								}
-							} else if ( entry.link.type!=null && entry.link.type.startsWith("application/atom+xml") ) {
+								if (acquisition != null) {
+									FileInfo file = new FileInfo();
+									file.isDirectory = false;
+									file.pathname = FileInfo.OPDS_DIR_PREFIX + acquisition.href;
+									file.filename = Utils.cleanupHtmlTags(entry.content);
+									file.title = entry.title;
+									file.format = DocumentFormat.byMimeType(acquisition.type);
+									file.authors = entry.getAuthors();
+									file.username = authUser;
+									file.password = authPass;
+									file.isListed = true;
+									file.isScanned = true;
+									file.parent = fileOrDir;
+									file.tag = entry;
+									items.add(file);
+								}
+							} else if ( entry.link != null && entry.link.type!=null && entry.link.type.startsWith("application/atom+xml") ) {
 								FileInfo file = new FileInfo();
 								file.isDirectory = true;
 								file.pathname = FileInfo.OPDS_DIR_PREFIX + entry.link.href;
 								file.title = Utils.cleanupHtmlTags(entry.content);
 								file.filename = entry.title;
+								file.username = authUser;
+								file.password = authPass;
 								file.isListed = true;
 								file.isScanned = true;
 								file.tag = entry;
@@ -874,14 +1212,53 @@ public class FileBrowser extends LinearLayout implements FileInfoChangeListener 
 								items.add(file);
 							}
 						}
+						fileOrDir.removeOPDSLoadMoreItem();
 						if ( items.size()>0 ) {
-							fileOrDir.replaceItems(items);
+							if (fallbackOriginalQuery != null) {
+								prioritizeFallbackMatches(items, fallbackOriginalQuery);
+							}
+							if (appendNextPage)
+								fileOrDir.addItems(items);
+							else
+								fileOrDir.replaceItems(items);
+							if (doc != null && doc.nextLink != null && doc.nextLink.isValid()
+									&& (fileOrDir.fileCount() + fileOrDir.dirCount()) < OPDSUtil.MAX_OPDS_ITEMS) {
+								fileOrDir.opdsNextPageUrl = doc.nextLink.href;
+								FileInfo loadMore = new FileInfo();
+								loadMore.isDirectory = false;
+								loadMore.pathname = FileInfo.OPDS_LOAD_MORE_TAG + doc.nextLink.href;
+								loadMore.filename = mActivity.getString(R.string.opds_load_more);
+								loadMore.parent = fileOrDir;
+								fileOrDir.addFile(loadMore);
+							} else {
+								fileOrDir.opdsNextPageUrl = null;
+							}
 							if (currDirectory == fileOrDir)
 								currentListAdapter.notifyDataSetChanged();
 							else
 								showDirectoryInternal(fileOrDir, null);
+							if (notifyNoEntries && fallbackOriginalQuery != null && fallbackUsedTerm != null) {
+								mActivity.showToast(mActivity.getString(R.string.opds_search_fallback_notice,
+										fallbackOriginalQuery, fallbackUsedTerm));
+							}
 							checkLocalCopiesForOPDSItems(items);
 						} else {
+							fileOrDir.opdsNextPageUrl = null;
+							if (notifyNoEntries && !appendNextPage && !fallbackAttempted
+									&& (url.contains("searchTerm=") || url.contains("q=") || url.contains("query=") || url.contains("searchType=authors"))) {
+								String orig = OPDSUtil.extractSearchTermFromUrl(url);
+								ArrayList<String> fallbacks = OPDSUtil.buildFallbackSearchTerms(orig);
+								if (!fallbacks.isEmpty()) {
+									String fbTerm = fallbacks.get(0);
+									String fbUrl = OPDSUtil.replaceSearchTermInUrl(url, fbTerm);
+									if (fbUrl != null) {
+										loadOPDSDir(fileOrDir, itemToSelect, bypassCache, false, fbUrl, true, orig, fbTerm);
+										return true;
+									}
+								}
+							}
+							if (currDirectory == fileOrDir)
+								currentListAdapter.notifyDataSetChanged();
 							if (notifyNoEntries)
 								mActivity.showToast("No OPDS entries found");
 						}
@@ -902,102 +1279,82 @@ public class FileBrowser extends LinearLayout implements FileInfoChangeListener 
 
 					@Override
 					public void onError(String message) {
+						if (!appendNextPage && !fallbackAttempted
+								&& (url.contains("searchTerm=") || url.contains("q=") || url.contains("query=") || url.contains("searchType=authors"))) {
+							String orig = OPDSUtil.extractSearchTermFromUrl(url);
+							ArrayList<String> fallbacks = OPDSUtil.buildFallbackSearchTerms(orig);
+							if (!fallbacks.isEmpty()) {
+								String fbTerm = fallbacks.get(0);
+								String fbUrl = OPDSUtil.replaceSearchTermInUrl(url, fbTerm);
+								if (fbUrl != null) {
+									loadOPDSDir(fileOrDir, itemToSelect, bypassCache, false, fbUrl, true, orig, fbTerm);
+									return;
+								}
+							}
+						}
 						if (!mirrorRotated[0] && OPDSMirrorManager.isFlibustaMirrorUrl(url)) {
 							mirrorRotated[0] = true;
+							mEngine.showProgress(-1, mActivity.getString(R.string.opds_status_probing_mirrors));
 							OPDSMirrorManager.probeMirrorsAsync(mActivity, url, new OPDSMirrorManager.ProbeCallback() {
 								@Override
 								public void onMirrorFound(String workingBaseUrl) {
 									String rotatedUrl = OPDSMirrorManager.replaceMirrorBase(url, workingBaseUrl);
-									fileOrDir.pathname = FileInfo.OPDS_DIR_PREFIX + rotatedUrl;
-									if (fileOrDir.id != null && fileOrDir.id > 0) {
-										mActivity.getDB().saveOPDSCatalog(fileOrDir.id, workingBaseUrl, fileOrDir.filename, fileOrDir.username, fileOrDir.password);
-										mActivity.refreshOPDSRootDirectory(false);
+									if (overrideUrl == null) {
+										fileOrDir.pathname = FileInfo.OPDS_DIR_PREFIX + rotatedUrl;
+										if (fileOrDir.id != null && fileOrDir.id > 0) {
+											mActivity.getDB().saveOPDSCatalog(fileOrDir.id, workingBaseUrl, fileOrDir.filename, fileOrDir.username, fileOrDir.password);
+											mActivity.refreshOPDSRootDirectory(false);
+										}
 									}
-									showOPDSDir(fileOrDir, itemToSelect);
+									loadOPDSDir(fileOrDir, itemToSelect, bypassCache, appendNextPage, overrideUrl != null ? rotatedUrl : null);
 								}
 
 								@Override
 								public void onNoMirrorFound() {
 									mEngine.hideProgress();
-									mActivity.showToast(message);
+									showOPDSErrorDialog(message, fileOrDir, itemToSelect, appendNextPage, overrideUrl);
 								}
 							});
 							return;
 						}
 						mEngine.hideProgress();
-						mActivity.showToast(message);
+						showOPDSErrorDialog(message, fileOrDir, itemToSelect, appendNextPage, overrideUrl);
 					}
 
-					FileInfo downloadDir;
 					@Override
 					public File onDownloadStart(String type, String url) {
-						//mEngine.showProgress(0, "Downloading " + url);
-						//mActivity.showToast("Starting download of " + type + " from " + url);
-						log.d("onDownloadStart: called for " + type + " " + url );
-						downloadDir = Services.getScanner().getDownloadDirectory();
-						log.d("onDownloadStart: after getDownloadDirectory()" );
-						String subdir = null;
-						if ( fileOrDir.authors!=null ) {
-							subdir = Utils.transcribeFileName(fileOrDir.authors);
-							if ( subdir.length()>MAX_SUBDIR_LEN )
-								subdir = subdir.substring(0, MAX_SUBDIR_LEN);
-						} else {
-							subdir = "NoAuthor";
-						}
-						if ( downloadDir==null )
-							return null;
-						File result = new File(downloadDir.getPathName());
-						result = new File(result, subdir);
-						result.mkdirs();
-						downloadDir.findItemByPathName(result.getAbsolutePath());
-						log.d("onDownloadStart: returning " + result.getAbsolutePath() );
-						return result;
+						return null;
 					}
 
 					@Override
 					public void onDownloadEnd(String type, String url, File file) {
-                        if (DeviceInfo.EINK_SONY) {
-                            SonyBookSelector selector = new SonyBookSelector(mActivity);
-                            selector.notifyScanner(file.getAbsolutePath());
-                        }
-						mEngine.hideProgress();
-						//mActivity.showToast("Download is finished");
-						FileInfo fi = new FileInfo(file);
-						FileInfo dir = mScanner.findParent(fi, downloadDir);
-						if ( dir==null )
-							dir = downloadDir;
-						mScanner.listDirectory(dir);
-						FileInfo item = dir.findItemByPathName(file.getAbsolutePath());
-						if ( item!=null )
-							mActivity.loadDocument(item, true);
-						else
-							mActivity.loadDocument(fi, true);
 					}
 
 					@Override
-					public void onDownloadProgress(String type, String url,
-							int percent) {
-						mEngine.showProgress(percent * 100, "Downloading", () -> {
-							if (downloadTaskHolder[0] != null)
-								downloadTaskHolder[0].cancel();
-						});
+					public void onDownloadProgress(String type, String url, int percent) {
 					}
 					
 				};
-				String fileMimeType = fileOrDir.format!=null ? fileOrDir.format.getMimeFormat() : null;
-				String defFileName = Utils.transcribeFileName( fileOrDir.title!=null ? fileOrDir.title : fileOrDir.filename );
-				if ( fileOrDir.format!=null )
-					defFileName = defFileName + fileOrDir.format.getExtensions()[0];
 				String referer = myCurrDirectory != null ? myCurrDirectory.getOPDSUrl() : null;
-				final OPDSUtil.DownloadTask downloadTask = OPDSUtil.create(mActivity, uri, defFileName, fileOrDir.isDirectory?"application/atom+xml":fileMimeType, 
-						referer, callback, fileOrDir.username, fileOrDir.password);
-				downloadTaskHolder[0] = downloadTask;
+				final OPDSUtil.DownloadTask downloadTask = OPDSUtil.create(mActivity, uri, fileOrDir.filename, "application/atom+xml",
+						referer, callback, authUser, authPass, bypassCache);
 				downloadTask.run();
 			} catch (MalformedURLException e) {
 				log.e("MalformedURLException: " + url);
-				mActivity.showToast("Wrong URI: " + url);
+				mActivity.showToast(R.string.opds_invalid_url);
 			}
 		}
+	}
+
+	private void showOPDSErrorDialog(String message, FileInfo fileOrDir, FileInfo itemToSelect,
+			boolean appendNextPage, String overrideUrl) {
+		new android.app.AlertDialog.Builder(mActivity)
+				.setTitle(R.string.opds_error_title)
+				.setMessage(message)
+				.setPositiveButton(R.string.opds_retry, (dialog, which) ->
+						loadOPDSDir(fileOrDir, itemToSelect, true, appendNextPage, overrideUrl))
+				.setNegativeButton(R.string.dlg_button_cancel, null)
+				.show();
 	}
 	
 	private class ItemGroupsLoadingCallback implements CRDBService.ItemGroupsLoadingCallback {
@@ -1280,7 +1637,8 @@ public class FileBrowser extends LinearLayout implements FileInfoChangeListener 
 		public final int VIEW_TYPE_FILE = 2;
 		public final int VIEW_TYPE_FILE_SIMPLE = 3;
 		public final int VIEW_TYPE_OPDS_BOOK = 4;
-		public final int VIEW_TYPE_COUNT = 5;
+		public final int VIEW_TYPE_OPDS_LOAD_MORE = 5;
+		public final int VIEW_TYPE_COUNT = 6;
 		public int getItemViewType(int position) {
 			if (currDirectory == null)
 				return 0;
@@ -1290,9 +1648,10 @@ public class FileBrowser extends LinearLayout implements FileInfoChangeListener 
 				return VIEW_TYPE_DIRECTORY;
 			position -= currDirectory.dirCount();
 			if (position < currDirectory.fileCount()) {
-				Object itm = getItem(position);
-				if (itm instanceof FileInfo) {
-					FileInfo fi = (FileInfo)itm;
+				FileInfo fi = currDirectory.getFile(position);
+				if (fi != null) {
+					if (fi.isOPDSLoadMore())
+						return VIEW_TYPE_OPDS_LOAD_MORE;
 					if (fi.isOPDSBook())
 						return VIEW_TYPE_OPDS_BOOK;
 				}
@@ -1326,6 +1685,11 @@ public class FileBrowser extends LinearLayout implements FileInfoChangeListener 
 			}
 			void setItem(FileInfo item, FileInfo parentItem)
 			{
+				if (viewType == VIEW_TYPE_OPDS_LOAD_MORE) {
+					if (name != null)
+						name.setText(item != null && item.filename != null ? item.filename : mActivity.getString(R.string.opds_load_more));
+					return;
+				}
 				if ( item==null ) {
 					image.setImageResource(Utils.resolveResourceIdByAttr(mActivity, R.attr.cr3_browser_back_drawable, R.drawable.cr3_browser_back));
 					String thisDir = "";
@@ -1433,10 +1797,23 @@ public class FileBrowser extends LinearLayout implements FileInfoChangeListener 
 							}
 						}
 					}
-					if ( isSimple ) {
+					if ( isSimple && !item.isOPDSBook() ) {
 						String fn = item.getFileNameToDisplay();
 						setText( filename, fn );
 					} else {
+						if (item.isOPDSBook() && coverPagesEnabled) {
+							OPDSUtil.EntryInfo entry = item.getOPDSEntryInfo();
+							if (entry != null && entry.icon != null && item.pathname != null
+									&& mRequestedOpdsCovers.add(item.pathname)) {
+								final int gen = mOpdsCoverGeneration.get();
+								final FileInfo coverFile = item;
+								final String refererUrl = item.parent != null ? item.parent.getOPDSUrl() : null;
+								OPDSUtil.fetchCoverAsync(mActivity, entry.icon, refererUrl,
+										item.getOPDSUsername(), item.getOPDSPassword(),
+										() -> mOpdsCoverGeneration.get() == gen,
+										data -> setCoverpageData(coverFile, data));
+							}
+						}
 						setText( author, Utils.formatAuthors(item.authors) );
 						String seriesName = Utils.formatSeries(item.series, item.seriesNumber);
 						String title = item.title;
@@ -1464,19 +1841,41 @@ public class FileBrowser extends LinearLayout implements FileInfoChangeListener 
 						setText( name, title );
 						setText( series, seriesName );
 
-//						field1.setVisibility(VISIBLE);
-//						field2.setVisibility(VISIBLE);
-//						field3.setVisibility(VISIBLE);
 						String state = Utils.formatReadingState(mActivity, item);
-						if (item.isOPDSBook() && item.localCopy != null) {
-							onlineBookInfo = "✓ " + mActivity.getString(R.string.opds_already_downloaded) + "  " + onlineBookInfo;
+						if (item.isOPDSBook()) {
+							StringBuilder opdsMeta = new StringBuilder();
+							if (item.localCopy != null) {
+								Bookmark pos = mHistory.getLastPos(item.localCopy);
+								int pct = pos != null ? pos.getPercent() / 100 : 0;
+								if (pct > 0) {
+									opdsMeta.append("✓ ").append(mActivity.getString(R.string.opds_local_badge_progress, pct));
+								} else {
+									opdsMeta.append("✓ ").append(mActivity.getString(R.string.opds_already_downloaded));
+								}
+							}
+							if (item.format != null && item.format != DocumentFormat.NONE) {
+								if (opdsMeta.length() > 0)
+									opdsMeta.append("  •  ");
+								opdsMeta.append(item.format.name());
+							} else {
+								OPDSUtil.EntryInfo entry = item.getOPDSEntryInfo();
+								ArrayList<OPDSUtil.LinkInfo> allAcq = entry != null ? entry.getAllAcquisitionLinks() : null;
+								if (allAcq != null && !allAcq.isEmpty()) {
+									String lbl = OPDSUtil.formatLabelFromMimeType(allAcq.get(0).type);
+									if (!lbl.isEmpty()) {
+										if (opdsMeta.length() > 0)
+											opdsMeta.append("  •  ");
+										opdsMeta.append(mActivity.getString(R.string.opds_unsupported_badge, lbl));
+									}
+								}
+							}
+							setText(field1, opdsMeta.toString());
+						} else {
+							if (field1 != null)
+								field1.setText(onlineBookInfo + "  " + state + " " + Utils.formatFileInfo(mActivity, item));
 						}
-						if (field1 != null)
-							field1.setText(onlineBookInfo + "  " + state + " " + Utils.formatFileInfo(mActivity, item));
-						//field2.setText(formatDate(pos!=null ? pos.getTimeStamp() : item.createTime));
 						if (field2 != null)
 							field2.setText(Utils.formatLastPosition(mActivity, mHistory.getLastPos(item)));
-						//field3.setText(pos!=null ? formatPercent(pos.getPercent()) : null);
 						if (infoButton != null)
 							infoButton.setOnClickListener(v -> mActivity.editBookInfo(Services.getScanner().createRecentRoot(), item));
 					} 
@@ -1494,7 +1893,13 @@ public class FileBrowser extends LinearLayout implements FileInfoChangeListener 
 			if (convertView == null) {
 				if ( vt==VIEW_TYPE_LEVEL_UP )
 					view = mInflater.inflate(R.layout.browser_item_parent_dir, null);
-				else if ( vt==VIEW_TYPE_DIRECTORY )
+				else if ( vt==VIEW_TYPE_OPDS_LOAD_MORE ) {
+					view = mInflater.inflate(android.R.layout.simple_list_item_1, null);
+					TextView tv = view.findViewById(android.R.id.text1);
+					tv.setGravity(Gravity.CENTER);
+					int pad = (int) (14 * mActivity.getResources().getDisplayMetrics().density);
+					tv.setPadding(pad, pad, pad, pad);
+				} else if ( vt==VIEW_TYPE_DIRECTORY )
 					view = mInflater.inflate(R.layout.browser_item_folder, null);
 				else if ( vt==VIEW_TYPE_FILE_SIMPLE )
 					view = mInflater.inflate(R.layout.browser_item_book_simple, null);
@@ -1504,7 +1909,7 @@ public class FileBrowser extends LinearLayout implements FileInfoChangeListener 
 					view = mInflater.inflate(R.layout.browser_item_book, null);
 				holder = new ViewHolder();
 				holder.image = view.findViewById(R.id.book_icon);
-				holder.name = view.findViewById(R.id.book_name);
+				holder.name = vt == VIEW_TYPE_OPDS_LOAD_MORE ? view.findViewById(android.R.id.text1) : view.findViewById(R.id.book_name);
 				holder.author = view.findViewById(R.id.book_author);
 				holder.series = view.findViewById(R.id.book_series);
 				holder.filename = view.findViewById(R.id.book_filename);
@@ -1573,8 +1978,15 @@ public class FileBrowser extends LinearLayout implements FileInfoChangeListener 
 			for (int i=0; i<currDirectory.fileCount(); i++)
 				filesToUqueue.add(new CoverpageManager.ImageItem(currDirectory.getFile(i), -1, -1));
 			mCoverpageManager.unqueue(filesToUqueue);
+			mOpdsCoverGeneration.incrementAndGet();
+			mRequestedOpdsCovers.clear();
+		} else if (currDirectory == null && newCurrDirectory != null) {
+			mOpdsCoverGeneration.incrementAndGet();
+			mRequestedOpdsCovers.clear();
 		}
 		currDirectory = newCurrDirectory;
+		boolean showOpdsActions = currDirectory != null && currDirectory.isOPDSDir();
+		mActivity.updateBrowserOpdsActions(showOpdsActions, showOpdsActions);
 	}
 	
 	private void showDirectoryInternal( final FileInfo dir, final FileInfo file )
